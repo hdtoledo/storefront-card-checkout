@@ -28,13 +28,16 @@ model Product {
 model Customer {
   id        String   @id @default(uuid(7))
   fullName  String
-  email     String   @unique
+  email     String
   phone     String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   transactions Transaction[]
   deliveries   Delivery[]
+
+  // Un cliente por compra (snapshot): una compra anónima no puede reescribir datos de otra.
+  @@index([email])
 }
 
 enum TransactionStatus {
@@ -59,6 +62,8 @@ model Transaction {
   statusMessage        String?
   gatewayTransactionId String?           @unique
   stockReserved        Boolean           @default(false)
+  // Reclamo del intento de cobro: solo quien lo gana llama a la pasarela (evita doble cobro).
+  chargeAttemptedAt    DateTime?
   version              Int               @default(1)
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
