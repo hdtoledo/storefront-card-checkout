@@ -29,7 +29,8 @@ export function buildGatewayConfig(
     publicKey: env.PAYMENT_PUBLIC_KEY,
     privateKey: env.PAYMENT_PRIVATE_KEY,
     integritySecret: env.PAYMENT_INTEGRITY_SECRET,
-    // Debe ser menor que claimStaleMs: un reclamo caduca después de que su llamada ya terminó.
+    // Un cobro hace 2 llamadas seguidas (merchants/info + POST) = hasta 16 s: debe quedar muy por
+    // debajo de claimStaleMs (45 s) para que un reclamo no caduque con su llamada aún en curso.
     timeoutMs: 8 * SECOND,
   };
 }

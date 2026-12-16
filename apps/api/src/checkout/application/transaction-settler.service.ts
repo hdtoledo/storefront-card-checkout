@@ -4,6 +4,7 @@ import type { GatewayCharge } from './ports/payment-gateway.port';
 import { TRANSACTION_REPOSITORY, type TransactionRepository } from './ports/transaction.repository';
 
 const MAX_MESSAGE_LENGTH = 200;
+const EXPIRED_MESSAGE = 'La transacción expiró sin completar el pago.';
 
 /**
  * Aplica el resultado de la pasarela a la transacción: la cierra, asigna o cancela la
@@ -33,6 +34,20 @@ export class TransactionSettler {
       status: 'ERROR',
       statusMessage,
       ...planOutcome('ERROR'),
+    });
+  }
+
+  /**
+   * Expira por inactividad. El cierre es condicional en la base: si entretanto se reclamó o
+   * registró un cobro, no cierra y devuelve el estado actual (nunca cancela un pago en curso).
+   */
+  expire(transactionId: string, staleBefore: Date): Promise<TransactionDetails> {
+    return this.transactions.finalize({
+      transactionId,
+      status: 'ERROR',
+      statusMessage: EXPIRED_MESSAGE,
+      ...planOutcome('ERROR'),
+      onlyIfStaleBefore: staleBefore,
     });
   }
 

@@ -81,6 +81,22 @@ describe('TransactionSettler', () => {
     ).rejects.toThrow();
   });
 
+  it('expire: cierra como ERROR solo si sigue sin cobro (cierre condicional en la base)', async () => {
+    const { repo, settler } = setup();
+    const cutoff = new Date('2026-12-16T10:00:00.000Z');
+
+    await settler.expire('tx-1', cutoff);
+
+    expect(repo.finalize).toHaveBeenCalledWith({
+      transactionId: 'tx-1',
+      status: 'ERROR',
+      statusMessage: 'La transacción expiró sin completar el pago.',
+      deliveryStatus: 'CANCELLED',
+      releaseStock: true,
+      onlyIfStaleBefore: cutoff,
+    });
+  });
+
   it('close: cierra como ERROR y repone el stock', async () => {
     const { repo, settler } = setup();
     await settler.close('tx-1', 'No se pudo procesar');

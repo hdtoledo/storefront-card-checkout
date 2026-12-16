@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import type {
@@ -66,6 +66,8 @@ function toDetails(row: TransactionRow): TransactionDetails {
 
 @Injectable()
 export class PrismaTransactionRepository implements TransactionRepository {
+  private readonly logger = new Logger(PrismaTransactionRepository.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async createIfAbsent(input: NewCheckout) {
@@ -116,7 +118,8 @@ export class PrismaTransactionRepository implements TransactionRepository {
     // Usa el índice (status, createdAt); el límite acota el lote.
     const rows = await this.prisma.transaction.findMany({
       where: { status: 'PENDING', createdAt: { lt: olderThan } },
-      orderBy: { createdAt: 'asc' },
+      // updatedAt: lo que ya se intentó reconciliar pasa al final, así el barrido rota.
+      orderBy: { updatedAt: 'asc' },
       take: limit,
       include,
     });
@@ -178,15 +181,30 @@ export class PrismaTransactionRepository implements TransactionRepository {
 
   async finalize(command: FinalizeCommand): Promise<TransactionDetails> {
     await this.prisma.$transaction(async (tx) => {
+      const cutoff = command.onlyIfStaleBefore;
       const closed = await tx.transaction.updateMany({
-        where: { id: command.transactionId, status: 'PENDING' },
+        where: {
+          id: command.transactionId,
+          status: 'PENDING',
+          // Expiración: la misma fila decide; un cobro reclamado o registrado después bloquea el cierre.
+          ...(cutoff && {
+            gatewayTransactionId: null,
+            OR: [
+              { chargeAttemptedAt: null, createdAt: { lt: cutoff } },
+              { chargeAttemptedAt: { lt: cutoff } },
+            ],
+          }),
+        },
         data: {
           status: command.status,
           statusMessage: command.statusMessage,
           version: { increment: 1 },
         },
       });
-      if (closed.count === 0) return; // ya cerrada por otra solicitud: no repetir efectos
+      if (closed.count === 0) {
+        await this.warnIfLateApproval(tx, command);
+        return; // ya cerrada por otra solicitud: no repetir efectos
+      }
 
       await tx.delivery.update({
         where: { transactionId: command.transactionId },
@@ -214,6 +232,31 @@ export class PrismaTransactionRepository implements TransactionRepository {
     const details = await this.findById(command.transactionId);
     if (!details) throw new Error(`La transacción ${command.transactionId} no existe`);
     return details;
+  }
+
+  async markReconcileAttempt(transactionId: string): Promise<void> {
+    await this.prisma.transaction.updateMany({
+      where: { id: transactionId, status: 'PENDING' },
+      data: { updatedAt: new Date() },
+    });
+  }
+
+  /** Un cobro aprobado sobre una transacción ya cerrada otra vez exige revisión (reembolso). */
+  private async warnIfLateApproval(
+    tx: Prisma.TransactionClient,
+    command: FinalizeCommand,
+  ): Promise<void> {
+    if (command.status !== 'APPROVED') return;
+    const current = await tx.transaction.findUnique({
+      where: { id: command.transactionId },
+      select: { status: true, gatewayTransactionId: true },
+    });
+    if (current && current.status !== 'APPROVED') {
+      this.logger.error(
+        `Cobro APPROVED sobre una transacción ya ${current.status}: requiere revisión/reembolso ` +
+          `(transactionId=${command.transactionId}, gatewayTransactionId=${current.gatewayTransactionId ?? 'n/d'})`,
+      );
+    }
   }
 
   async findByIdempotencyKey(idempotencyKey: string): Promise<TransactionDetails | null> {

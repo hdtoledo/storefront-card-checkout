@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { err, ok } from '../../shared/result';
 import {
   checkoutConfig,
@@ -112,12 +113,31 @@ describe('TransactionReconciler', () => {
       expect(result.transaction.status).toBe('DECLINED');
     });
 
-    it('si la pasarela no responde devuelve el estado actual sin cerrar', async () => {
+    it('si la pasarela no responde devuelve el estado actual sin cerrar y rota el barrido', async () => {
+      at('2026-12-16T10:05:00.000Z');
       const { transactions, gateway, reconciler } = setup();
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       gateway.getCharge.mockResolvedValue(err({ kind: 'UNAVAILABLE' }));
       const details = makeDetails({ transaction: { gatewayTransactionId: 'g-1' } });
+
       expect(await reconciler.reconcile(details)).toBe(details);
+
       expect(transactions.finalize).not.toHaveBeenCalled();
+      expect(transactions.markReconcileAttempt).toHaveBeenCalledWith('tx-1');
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+    it('sin poder verificar durante mucho tiempo: nunca cancela, pero pide revisión manual', async () => {
+      at('2026-12-16T12:00:00.000Z'); // 2 h > 4 × 15 min
+      const { transactions, gateway, reconciler } = setup();
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      gateway.getCharge.mockResolvedValue(err({ kind: 'UNAVAILABLE' }));
+      const details = makeDetails({ transaction: { gatewayTransactionId: 'g-1' } });
+
+      expect(await reconciler.reconcile(details)).toBe(details);
+
+      expect(transactions.finalize).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('tx-1'));
     });
 
     it('PENDING reciente sin cobro: no expira todavía', async () => {
@@ -138,9 +158,24 @@ describe('TransactionReconciler', () => {
           statusMessage: 'La transacción expiró sin completar el pago.',
           deliveryStatus: 'CANCELLED',
           releaseStock: true,
+          // Cierre condicional: la base decide, no esta copia posiblemente vieja.
+          onlyIfStaleBefore: new Date('2026-12-16T10:05:00.000Z'),
         }),
       );
       expect(result.transaction.status).toBe('ERROR');
+    });
+
+    it('si entretanto arrancó un pago, el cierre condicional no cancela y se devuelve el estado real', async () => {
+      at('2026-12-16T10:20:00.000Z');
+      const { transactions, reconciler } = setup();
+      // La base rechaza el cierre (hay un cobro reclamado) y devuelve la fila tal como está.
+      transactions.finalize.mockResolvedValue(
+        makeDetails({ transaction: { status: 'PENDING', chargeAttemptedAt: new Date() } }),
+      );
+
+      const result = await reconciler.reconcile(makeDetails({ transaction: { stockReserved: true } }));
+
+      expect(result.transaction.status).toBe('PENDING');
     });
 
     it('el plazo de expiración cuenta desde el último intento de cobro', async () => {

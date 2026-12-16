@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import type { FinalizeCommand, NewCheckout } from '../application/ports/transaction.repository';
@@ -232,7 +233,7 @@ describe('PrismaTransactionRepository', () => {
       expect(prisma.transaction.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { status: 'PENDING', createdAt: { lt: olderThan } },
-          orderBy: { createdAt: 'asc' },
+          orderBy: { updatedAt: 'asc' },
           take: 25,
         }),
       );
@@ -242,6 +243,18 @@ describe('PrismaTransactionRepository', () => {
       prisma.transaction.findMany.mockResolvedValue([]);
 
       await expect(repository.findStale(new Date(), 10)).resolves.toEqual([]);
+    });
+  });
+
+  describe('markReconcileAttempt', () => {
+    it('toca updatedAt solo de transacciones PENDING', async () => {
+      prisma.transaction.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(repository.markReconcileAttempt('tx-1')).resolves.toBeUndefined();
+      expect(prisma.transaction.updateMany).toHaveBeenCalledWith({
+        where: { id: 'tx-1', status: 'PENDING' },
+        data: { updatedAt: expect.any(Date) },
+      });
     });
   });
 
@@ -341,9 +354,18 @@ describe('PrismaTransactionRepository', () => {
       deliveryStatus: 'READY_TO_SHIP',
       releaseStock: false,
     };
+    let errorSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      tx.transaction.findUnique.mockReset();
+      errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => errorSpy.mockRestore());
 
     it('si ya estaba cerrada no toca entrega ni stock y devuelve el estado actual', async () => {
       tx.transaction.updateMany.mockResolvedValue({ count: 0 });
+      tx.transaction.findUnique.mockResolvedValue({ status: 'APPROVED', gatewayTransactionId: 'g-1' });
       prisma.transaction.findUnique.mockResolvedValue(buildRow({ status: 'APPROVED' }));
 
       const details = await repository.finalize(command);
@@ -351,6 +373,82 @@ describe('PrismaTransactionRepository', () => {
       expect(details.transaction.status).toBe('APPROVED');
       expect(tx.delivery.update).not.toHaveBeenCalled();
       expect(tx.product.update).not.toHaveBeenCalled();
+      expect(tx.transaction.update).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('sin onlyIfStaleBefore el where es exactamente {id, status}', async () => {
+      tx.transaction.updateMany.mockResolvedValue({ count: 1 });
+      prisma.transaction.findUnique.mockResolvedValue(buildRow({ status: 'APPROVED' }));
+
+      await repository.finalize(command);
+
+      expect(tx.transaction.updateMany.mock.calls[0]?.[0].where).toEqual({ id: 'tx-1', status: 'PENDING' });
+    });
+
+    it('con onlyIfStaleBefore exige sin cobro registrado y sin intento reciente', async () => {
+      const cutoff = new Date('2026-01-01T00:00:00.000Z');
+      tx.transaction.updateMany.mockResolvedValue({ count: 1 });
+      prisma.transaction.findUnique.mockResolvedValue(buildRow({ status: 'ERROR' }));
+
+      await repository.finalize({
+        ...command,
+        status: 'ERROR',
+        deliveryStatus: 'CANCELLED',
+        onlyIfStaleBefore: cutoff,
+      });
+
+      expect(tx.transaction.updateMany.mock.calls[0]?.[0].where).toEqual({
+        id: 'tx-1',
+        status: 'PENDING',
+        gatewayTransactionId: null,
+        OR: [
+          { chargeAttemptedAt: null, createdAt: { lt: cutoff } },
+          { chargeAttemptedAt: { lt: cutoff } },
+        ],
+      });
+    });
+
+    it.each([
+      ['con id de pasarela', 'g-7', 'gatewayTransactionId=g-7'],
+      ['sin id de pasarela', null, 'gatewayTransactionId=n/d'],
+    ])('APPROVED tardío sobre fila ERROR registra el error %s', async (_label, gatewayId, fragment) => {
+      tx.transaction.updateMany.mockResolvedValue({ count: 0 });
+      tx.transaction.findUnique.mockResolvedValue({ status: 'ERROR', gatewayTransactionId: gatewayId });
+      prisma.transaction.findUnique.mockResolvedValue(buildRow({ status: 'ERROR' }));
+
+      await repository.finalize(command);
+
+      expect(tx.transaction.findUnique).toHaveBeenCalledWith({
+        where: { id: 'tx-1' },
+        select: { status: true, gatewayTransactionId: true },
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const message = String(errorSpy.mock.calls[0]?.[0]);
+      expect(message).toContain('transactionId=tx-1');
+      expect(message).toContain(fragment);
+      expect(tx.delivery.update).not.toHaveBeenCalled();
+      expect(tx.product.update).not.toHaveBeenCalled();
+    });
+
+    it('APPROVED con count 0 y fila inexistente no registra nada', async () => {
+      tx.transaction.updateMany.mockResolvedValue({ count: 0 });
+      tx.transaction.findUnique.mockResolvedValue(null);
+      prisma.transaction.findUnique.mockResolvedValue(buildRow());
+
+      await repository.finalize(command);
+
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('DECLINED con count 0 no consulta la fila ni registra', async () => {
+      tx.transaction.updateMany.mockResolvedValue({ count: 0 });
+      prisma.transaction.findUnique.mockResolvedValue(buildRow({ status: 'APPROVED' }));
+
+      await repository.finalize({ ...command, status: 'DECLINED', deliveryStatus: 'CANCELLED' });
+
+      expect(tx.transaction.findUnique).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
     });
 
     it('cierre sin liberar stock actualiza la entrega y no toca el producto', async () => {

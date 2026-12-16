@@ -17,6 +17,11 @@ export interface FinalizeCommand {
   readonly statusMessage: string | null;
   readonly deliveryStatus: DeliveryStatus;
   readonly releaseStock: boolean;
+  /**
+   * Solo para expirar: cierra únicamente si en la base sigue PENDING, sin cobro registrado y sin
+   * ningún intento de cobro posterior a esta fecha. Serializa la expiración con `claimCharge`.
+   */
+  readonly onlyIfStaleBefore?: Date;
 }
 
 export interface TransactionRepository {
@@ -31,6 +36,8 @@ export interface TransactionRepository {
    * pasarela. Un reclamo anterior a `staleBefore` se considera abandonado y puede volver a reclamarse.
    */
   claimCharge(transactionId: string, staleBefore: Date): Promise<boolean>;
+  /** Marca un intento de reconciliación para que el barrido rote y no se estanque en las mismas filas. */
+  markReconcileAttempt(transactionId: string): Promise<void>;
   /** Descuenta stock de forma atómica. Idempotente: si ya estaba reservado devuelve true. */
   reserveStock(transactionId: string): Promise<boolean>;
   attachGatewayTransaction(transactionId: string, gatewayTransactionId: string): Promise<void>;

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ok, type Result } from '../../shared/result';
 import type { TransactionDetails } from '../domain/transaction';
 import { CHECKOUT_CONFIG, type CheckoutConfig } from './checkout.config';
@@ -11,7 +11,8 @@ import {
 import { TRANSACTION_REPOSITORY, type TransactionRepository } from './ports/transaction.repository';
 import { TransactionSettler } from './transaction-settler.service';
 
-const EXPIRED_MESSAGE = 'La transacción expiró sin completar el pago.';
+/** Pasado este múltiplo del plazo de expiración sin poder verificarla, se pide revisión manual. */
+const MANUAL_REVIEW_FACTOR = 4;
 
 /**
  * Concilia una transacción PENDING con la pasarela, que es la fuente de verdad del resultado.
@@ -19,6 +20,8 @@ const EXPIRED_MESSAGE = 'La transacción expiró sin completar el pago.';
  */
 @Injectable()
 export class TransactionReconciler {
+  private readonly logger = new Logger(TransactionReconciler.name);
+
   constructor(
     @Inject(TRANSACTION_REPOSITORY) private readonly transactions: TransactionRepository,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
@@ -54,17 +57,33 @@ export class TransactionReconciler {
     if (details.transaction.status !== 'PENDING') return details;
 
     const existing = await this.findExistingCharge(details);
-    // Si la pasarela no responde se devuelve el estado actual; otro intento lo reconcilia.
-    if (!existing.ok) return details;
+    if (!existing.ok) {
+      // La pasarela no responde: se conserva el estado, se rota el barrido y, si lleva demasiado
+      // sin poder verificarse, se avisa. Nunca se cancela sin poder confirmar que no hubo cobro.
+      await this.noteUnverified(details);
+      return details;
+    }
     if (existing.value) return this.settler.apply(details.transaction.id, existing.value);
     return this.expireIfStale(details);
+  }
+
+  private async noteUnverified(details: TransactionDetails): Promise<void> {
+    const { transaction } = details;
+    await this.transactions.markReconcileAttempt(transaction.id);
+    const ageMs = Date.now() - transaction.createdAt.getTime();
+    if (ageMs > this.config.expiryMs * MANUAL_REVIEW_FACTOR) {
+      this.logger.error(
+        `Transacción PENDING sin poder verificar en la pasarela: requiere revisión manual ` +
+          `(transactionId=${transaction.id}, reference=${transaction.reference})`,
+      );
+    }
   }
 
   private async expireIfStale(details: TransactionDetails): Promise<TransactionDetails> {
     const { transaction } = details;
     const since = (transaction.chargeAttemptedAt ?? transaction.createdAt).getTime();
-    return Date.now() - since > this.config.expiryMs
-      ? this.settler.close(transaction.id, EXPIRED_MESSAGE)
-      : details;
+    if (Date.now() - since <= this.config.expiryMs) return details;
+    // El cierre es condicional en la base: no pisa un pago que arrancó después de leer esta copia.
+    return this.settler.expire(transaction.id, new Date(Date.now() - this.config.expiryMs));
   }
 }

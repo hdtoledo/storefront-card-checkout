@@ -14,6 +14,7 @@ const BATCH_SIZE = 50;
 export class StaleTransactionSweeper implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StaleTransactionSweeper.name);
   private timer: NodeJS.Timeout | undefined;
+  private running = false;
 
   constructor(
     @Inject(TRANSACTION_REPOSITORY) private readonly transactions: TransactionRepository,
@@ -30,20 +31,37 @@ export class StaleTransactionSweeper implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.timer);
   }
 
+  /** Devuelve cuántas transacciones procesó. Un ciclo en curso no se solapa con el siguiente. */
   async sweep(): Promise<number> {
+    if (this.running) return 0;
+    this.running = true;
     try {
       const stale = await this.transactions.findStale(
         new Date(Date.now() - this.config.sweepAgeMs),
         BATCH_SIZE,
       );
       for (const details of stale) {
-        await this.reconciler.reconcile(details);
+        await this.reconcileOne(details.transaction.id, () => this.reconciler.reconcile(details));
       }
       return stale.length;
     } catch (error) {
       // El barrido nunca debe tumbar el proceso; el siguiente ciclo reintenta.
       this.logger.error('Falló el barrido de transacciones', error instanceof Error ? error.stack : undefined);
       return 0;
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Un fallo en una fila no aborta el resto del lote. */
+  private async reconcileOne(transactionId: string, run: () => Promise<unknown>): Promise<void> {
+    try {
+      await run();
+    } catch (error) {
+      this.logger.error(
+        `No se pudo reconciliar la transacción ${transactionId}`,
+        error instanceof Error ? error.stack : undefined,
+      );
     }
   }
 }

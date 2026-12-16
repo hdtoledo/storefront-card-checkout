@@ -76,6 +76,7 @@ export const makeTransactionRepo = (): jest.Mocked<TransactionRepository> => ({
   findByIdempotencyKey: jest.fn(),
   findStale: jest.fn(),
   claimCharge: jest.fn(),
+  markReconcileAttempt: jest.fn(),
   reserveStock: jest.fn(),
   attachGatewayTransaction: jest.fn(),
   finalize: jest.fn(),
