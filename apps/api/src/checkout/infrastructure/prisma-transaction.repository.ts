@@ -1,0 +1,201 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import type {
+  FinalizeCommand,
+  NewCheckout,
+  TransactionRepository,
+} from '../application/ports/transaction.repository';
+import type { TransactionDetails } from '../domain/transaction';
+
+const TX_OPTIONS = { maxWait: 5000, timeout: 10000 } as const;
+
+const include = {
+  product: { select: { id: true, name: true, imageUrl: true } },
+  customer: true,
+  delivery: true,
+} satisfies Prisma.TransactionInclude;
+
+type TransactionRow = Prisma.TransactionGetPayload<{ include: typeof include }>;
+
+class InsufficientStock extends Error {}
+
+function toDetails(row: TransactionRow): TransactionDetails {
+  if (!row.delivery) {
+    throw new Error(`La transacción ${row.id} no tiene entrega asociada`);
+  }
+  const { product, customer, delivery, ...transaction } = row;
+  return {
+    transaction: {
+      id: transaction.id,
+      reference: transaction.reference,
+      productId: transaction.productId,
+      customerId: transaction.customerId,
+      quantity: transaction.quantity,
+      productAmountCents: transaction.productAmountCents,
+      baseFeeCents: transaction.baseFeeCents,
+      deliveryFeeCents: transaction.deliveryFeeCents,
+      totalCents: transaction.totalCents,
+      status: transaction.status,
+      statusMessage: transaction.statusMessage,
+      gatewayTransactionId: transaction.gatewayTransactionId,
+      stockReserved: transaction.stockReserved,
+      createdAt: transaction.createdAt,
+    },
+    customer: {
+      id: customer.id,
+      fullName: customer.fullName,
+      email: customer.email,
+      phone: customer.phone,
+    },
+    delivery: {
+      id: delivery.id,
+      transactionId: delivery.transactionId,
+      productId: delivery.productId,
+      quantity: delivery.quantity,
+      address: delivery.address,
+      city: delivery.city,
+      region: delivery.region,
+      phone: delivery.phone,
+      status: delivery.status,
+    },
+    product,
+  };
+}
+
+@Injectable()
+export class PrismaTransactionRepository implements TransactionRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async createIfAbsent(input: NewCheckout) {
+    const existing = await this.findByIdempotencyKey(input.idempotencyKey);
+    if (existing) return { details: existing, created: false };
+
+    try {
+      const created = await this.prisma.$transaction(async (tx) => {
+        const customer = await tx.customer.upsert({
+          where: { email: input.customer.email },
+          update: { fullName: input.customer.fullName, phone: input.customer.phone },
+          create: input.customer,
+        });
+        return tx.transaction.create({
+          data: {
+            reference: input.reference,
+            idempotencyKey: input.idempotencyKey,
+            productId: input.productId,
+            customerId: customer.id,
+            quantity: input.quantity,
+            ...input.amounts,
+            delivery: {
+              create: {
+                customerId: customer.id,
+                productId: input.productId,
+                quantity: input.quantity,
+                ...input.delivery,
+              },
+            },
+          },
+          include,
+        });
+      }, TX_OPTIONS);
+      return { details: toDetails(created), created: true };
+    } catch (error) {
+      // Carrera de dos solicitudes con la misma clave: gana una, la otra devuelve la ganadora.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const winner = await this.findByIdempotencyKey(input.idempotencyKey);
+        if (winner) return { details: winner, created: false };
+      }
+      throw error;
+    }
+  }
+
+  async findById(id: string): Promise<TransactionDetails | null> {
+    const row = await this.prisma.transaction.findUnique({ where: { id }, include });
+    return row ? toDetails(row) : null;
+  }
+
+  async reserveStock(transactionId: string): Promise<boolean> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // El UPDATE condicional serializa solicitudes concurrentes: solo una "reclama" la reserva.
+        const claimed = await tx.transaction.updateMany({
+          where: { id: transactionId, stockReserved: false, status: 'PENDING' },
+          data: { stockReserved: true, version: { increment: 1 } },
+        });
+        if (claimed.count === 0) {
+          const current = await tx.transaction.findUnique({
+            where: { id: transactionId },
+            select: { stockReserved: true },
+          });
+          return current?.stockReserved === true;
+        }
+
+        const { productId, quantity } = await tx.transaction.findUniqueOrThrow({
+          where: { id: transactionId },
+          select: { productId: true, quantity: true },
+        });
+        const decremented = await tx.product.updateMany({
+          where: { id: productId, stock: { gte: quantity } },
+          data: { stock: { decrement: quantity } },
+        });
+        if (decremented.count === 0) throw new InsufficientStock();
+        return true;
+      }, TX_OPTIONS);
+    } catch (error) {
+      if (error instanceof InsufficientStock) return false; // la transacción se revirtió completa
+      throw error;
+    }
+  }
+
+  async attachGatewayTransaction(transactionId: string, gatewayTransactionId: string): Promise<void> {
+    await this.prisma.transaction.updateMany({
+      where: { id: transactionId, gatewayTransactionId: null },
+      data: { gatewayTransactionId },
+    });
+  }
+
+  async finalize(command: FinalizeCommand): Promise<TransactionDetails> {
+    await this.prisma.$transaction(async (tx) => {
+      const closed = await tx.transaction.updateMany({
+        where: { id: command.transactionId, status: 'PENDING' },
+        data: {
+          status: command.status,
+          statusMessage: command.statusMessage,
+          version: { increment: 1 },
+        },
+      });
+      if (closed.count === 0) return; // ya cerrada por otra solicitud: no repetir efectos
+
+      await tx.delivery.update({
+        where: { transactionId: command.transactionId },
+        data: { status: command.deliveryStatus },
+      });
+
+      if (command.releaseStock) {
+        const { productId, quantity, stockReserved } = await tx.transaction.findUniqueOrThrow({
+          where: { id: command.transactionId },
+          select: { productId: true, quantity: true, stockReserved: true },
+        });
+        if (stockReserved) {
+          await tx.product.update({
+            where: { id: productId },
+            data: { stock: { increment: quantity } },
+          });
+          await tx.transaction.update({
+            where: { id: command.transactionId },
+            data: { stockReserved: false },
+          });
+        }
+      }
+    }, TX_OPTIONS);
+
+    const details = await this.findById(command.transactionId);
+    if (!details) throw new Error(`La transacción ${command.transactionId} no existe`);
+    return details;
+  }
+
+  private async findByIdempotencyKey(idempotencyKey: string): Promise<TransactionDetails | null> {
+    const row = await this.prisma.transaction.findUnique({ where: { idempotencyKey }, include });
+    return row ? toDetails(row) : null;
+  }
+}
