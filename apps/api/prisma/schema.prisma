@@ -1,0 +1,98 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Montos en centavos (Int). Una sola tienda: no hay multitenancy.
+// Ids UUIDv7: no adivinables (la consulta de una transacción devuelve datos de entrega).
+
+model Product {
+  id          String   @id @default(uuid(7))
+  name        String
+  description String
+  priceCents  Int
+  stock       Int
+  imageUrl    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  transactions Transaction[]
+
+  @@index([name])
+}
+
+model Customer {
+  id        String   @id @default(uuid(7))
+  fullName  String
+  email     String   @unique
+  phone     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  transactions Transaction[]
+  deliveries   Delivery[]
+}
+
+enum TransactionStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  ERROR
+}
+
+model Transaction {
+  id                   String            @id @default(uuid(7))
+  reference            String            @unique
+  idempotencyKey       String            @unique
+  productId            String
+  customerId           String
+  quantity             Int
+  productAmountCents   Int
+  baseFeeCents         Int
+  deliveryFeeCents     Int
+  totalCents           Int
+  status               TransactionStatus @default(PENDING)
+  statusMessage        String?
+  gatewayTransactionId String?           @unique
+  stockReserved        Boolean           @default(false)
+  version              Int               @default(1)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  product  Product   @relation(fields: [productId], references: [id])
+  customer Customer  @relation(fields: [customerId], references: [id])
+  delivery Delivery?
+
+  @@index([productId])
+  @@index([customerId])
+  @@index([status, createdAt])
+}
+
+enum DeliveryStatus {
+  AWAITING_PAYMENT
+  READY_TO_SHIP
+  CANCELLED
+}
+
+model Delivery {
+  id            String         @id @default(uuid(7))
+  transactionId String         @unique
+  customerId    String
+  productId     String
+  quantity      Int
+  address       String
+  city          String
+  region        String
+  phone         String
+  status        DeliveryStatus @default(AWAITING_PAYMENT)
+  createdAt     DateTime       @default(now())
+
+  transaction Transaction @relation(fields: [transactionId], references: [id])
+  customer    Customer    @relation(fields: [customerId], references: [id])
+
+  @@index([customerId])
+}
