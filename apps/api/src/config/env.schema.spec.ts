@@ -48,6 +48,45 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...valid, CORS_ORIGIN: '*' })).toThrow(/CORS_ORIGIN/);
   });
 
+  it('normaliza los orígenes CORS (sin barra final ni ruta)', () => {
+    const env = validateEnv({
+      ...valid,
+      CORS_ORIGIN: 'http://localhost:5173/, https://shop.example.com/app',
+    });
+    expect(env.CORS_ORIGIN).toEqual(['http://localhost:5173', 'https://shop.example.com']);
+  });
+
+  it('exige que DATABASE_URL sea de PostgreSQL', () => {
+    expect(() => validateEnv({ ...valid, DATABASE_URL: 'mysql://host/db' })).toThrow(/DATABASE_URL/);
+    expect(() => validateEnv({ ...valid, DATABASE_URL: 'postgres://host/db' })).not.toThrow();
+  });
+
+  describe('producción', () => {
+    const prod = { ...valid, NODE_ENV: 'production', CORS_ORIGIN: 'https://shop.example.com' };
+
+    it('acepta HTTPS en la pasarela y en CORS', () => {
+      expect(() => validateEnv(prod)).not.toThrow();
+    });
+
+    it('rechaza una pasarela por http', () => {
+      expect(() =>
+        validateEnv({ ...prod, PAYMENT_API_URL: 'http://sandbox.example.com/v1' }),
+      ).toThrow(/PAYMENT_API_URL/);
+    });
+
+    it('rechaza orígenes CORS por http', () => {
+      expect(() => validateEnv({ ...prod, CORS_ORIGIN: 'http://shop.example.com' })).toThrow(
+        /CORS_ORIGIN/,
+      );
+    });
+
+    it('en desarrollo permite http', () => {
+      expect(() =>
+        validateEnv({ ...valid, PAYMENT_API_URL: 'http://localhost:4000/v1' }),
+      ).not.toThrow();
+    });
+  });
+
   it('rechaza montos negativos o decimales', () => {
     expect(() => validateEnv({ ...valid, BASE_FEE_COP: '-1' })).toThrow(/BASE_FEE_COP/);
     expect(() => validateEnv({ ...valid, DELIVERY_FEE_COP: '10.5' })).toThrow(/DELIVERY_FEE_COP/);
