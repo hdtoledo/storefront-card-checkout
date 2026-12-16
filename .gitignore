@@ -16,6 +16,9 @@ coverage/
 .relevo/
 .claude/
 
+# configuración de ejecución del front (la genera el despliegue)
+apps/web/public/config.js
+
 # sistema / editor
 .DS_Store
 Thumbs.db
