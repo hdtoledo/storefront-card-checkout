@@ -1,0 +1,13 @@
+{
+  "name": "storefront-card-checkout",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev:api": "npm run start:dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "test": "npm run test -ws --if-present",
+    "test:cov": "npm run test:cov -ws --if-present",
+    "lint": "npm run lint -ws --if-present",
+    "build": "npm run build -ws --if-present"
+  }
+}

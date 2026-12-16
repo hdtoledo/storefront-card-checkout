@@ -1,0 +1,24 @@
+# dependencias y builds
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# entorno y secretos
+.env
+.env.*
+!.env.example
+
+# material de la prueba y memoria local del agente (no publicar)
+*.pdf
+.relevo/
+.claude/
+
+# sistema / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
