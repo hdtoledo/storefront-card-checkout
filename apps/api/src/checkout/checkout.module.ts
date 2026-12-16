@@ -16,15 +16,18 @@ import { buildCheckoutConfig, buildGatewayConfig } from './checkout.providers';
 import { HttpPaymentGateway } from './infrastructure/http-payment.gateway';
 import { PrismaTransactionRepository } from './infrastructure/prisma-transaction.repository';
 import { TimerSleeper } from './infrastructure/timer-sleeper';
+import { GetQuoteUseCase } from './application/get-quote.use-case';
 import { DeliveriesController } from './interface/deliveries.controller';
+import { QuotesController } from './interface/quotes.controller';
 import { TransactionsController } from './interface/transactions.controller';
 
 type EnvConfig = ConfigService<Env, true>;
 
 @Module({
   imports: [CatalogModule],
-  controllers: [TransactionsController, DeliveriesController],
+  controllers: [TransactionsController, DeliveriesController, QuotesController],
   providers: [
+    GetQuoteUseCase,
     CreateTransactionUseCase,
     PayTransactionUseCase,
     GetTransactionUseCase,
