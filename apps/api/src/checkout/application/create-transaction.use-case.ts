@@ -33,14 +33,30 @@ export class CreateTransactionUseCase {
     @Inject(CHECKOUT_CONFIG) private readonly config: CheckoutConfig,
   ) {}
 
+  /**
+   * Primero se busca la clave de idempotencia: un reintento devuelve la transacción existente
+   * aunque el stock se haya agotado entretanto.
+   */
   execute(command: CreateTransactionCommand): Promise<Result<CreatedTransaction, DomainError>> {
-    return andThen(this.loadProduct(command.productId), (product) =>
-      andThen(this.ensureStock(product, command.quantity), () =>
-        andThen(this.amountsFor(product, command.quantity), (amounts) =>
-          this.persist(command, amounts),
-        ),
-      ),
+    return andThen(this.findReplay(command), (replay) =>
+      replay
+        ? ok(replay)
+        : andThen(this.loadProduct(command.productId), (product) =>
+            andThen(this.ensureStock(product, command.quantity), () =>
+              andThen(this.amountsFor(product, command.quantity), (amounts) =>
+                this.persist(command, amounts),
+              ),
+            ),
+          ),
     );
+  }
+
+  private async findReplay(
+    command: CreateTransactionCommand,
+  ): Promise<Result<CreatedTransaction | null, DomainError>> {
+    const existing = await this.transactions.findByIdempotencyKey(command.idempotencyKey);
+    if (!existing) return ok(null);
+    return this.verifyReplay({ details: existing, created: false }, command);
   }
 
   private async loadProduct(productId: string): Promise<Result<Product, DomainError>> {
@@ -74,8 +90,14 @@ export class CreateTransactionUseCase {
       customer: command.customer,
       delivery: command.delivery,
     });
+    return this.verifyReplay(result, command);
+  }
 
-    // Misma clave con otro contenido: el cliente reutilizó la clave por error.
+  /** Misma clave con otro contenido: el cliente reutilizó la clave por error. */
+  private verifyReplay(
+    result: CreatedTransaction,
+    command: CreateTransactionCommand,
+  ): Result<CreatedTransaction, DomainError> {
     const { transaction, customer } = result.details;
     const sameRequest =
       transaction.productId === command.productId &&

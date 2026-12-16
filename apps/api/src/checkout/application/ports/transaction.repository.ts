@@ -23,6 +23,14 @@ export interface TransactionRepository {
   /** Crea cliente, transacción PENDING y entrega en una sola transacción; idempotente por clave. */
   createIfAbsent(input: NewCheckout): Promise<{ details: TransactionDetails; created: boolean }>;
   findById(id: string): Promise<TransactionDetails | null>;
+  findByIdempotencyKey(idempotencyKey: string): Promise<TransactionDetails | null>;
+  /** PENDING creadas antes de `olderThan`, las más antiguas primero (para el barrido). */
+  findStale(olderThan: Date, limit: number): Promise<TransactionDetails[]>;
+  /**
+   * Reclama el intento de cobro de forma atómica: solo una solicitud lo gana y puede llamar a la
+   * pasarela. Un reclamo anterior a `staleBefore` se considera abandonado y puede volver a reclamarse.
+   */
+  claimCharge(transactionId: string, staleBefore: Date): Promise<boolean>;
   /** Descuenta stock de forma atómica. Idempotente: si ya estaba reservado devuelve true. */
   reserveStock(transactionId: string): Promise<boolean>;
   attachGatewayTransaction(transactionId: string, gatewayTransactionId: string): Promise<void>;

@@ -2,6 +2,8 @@ import { domainError, type DomainError } from '../../shared/domain-error';
 import { err, ok, type Result } from '../../shared/result';
 
 export const MAX_QUANTITY = 10;
+/** Tope de las columnas Int de 32 bits (centavos): evita un 500 por desbordamiento. */
+export const MAX_TOTAL_CENTS = 2_000_000_000;
 
 export interface Amounts {
   readonly productAmountCents: number;
@@ -24,10 +26,9 @@ export function computeAmounts(input: AmountInput): Result<Amounts, DomainError>
     return err(domainError('INVALID_QUANTITY'));
   }
   const productAmountCents = unitPriceCents * quantity;
-  return ok({
-    productAmountCents,
-    baseFeeCents,
-    deliveryFeeCents,
-    totalCents: productAmountCents + baseFeeCents + deliveryFeeCents,
-  });
+  const totalCents = productAmountCents + baseFeeCents + deliveryFeeCents;
+  if (totalCents > MAX_TOTAL_CENTS) {
+    return err(domainError('AMOUNT_TOO_LARGE'));
+  }
+  return ok({ productAmountCents, baseFeeCents, deliveryFeeCents, totalCents });
 }

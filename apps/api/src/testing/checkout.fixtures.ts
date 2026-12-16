@@ -11,6 +11,11 @@ export const checkoutConfig: CheckoutConfig = {
   deliveryFeeCents: 800_000,
   pollAttempts: 3,
   pollIntervalMs: 10,
+  pollDeadlineMs: 60_000,
+  claimStaleMs: 45_000,
+  expiryMs: 15 * 60_000,
+  sweepAgeMs: 2 * 60_000,
+  sweepIntervalMs: 60_000,
 };
 
 export const makeProduct = (overrides: Partial<Product> = {}): Product => ({
@@ -44,6 +49,7 @@ export function makeDetails(overrides: DetailsOverrides = {}): TransactionDetail
       statusMessage: null,
       gatewayTransactionId: null,
       stockReserved: false,
+      chargeAttemptedAt: null,
       createdAt: new Date('2026-12-16T10:00:00.000Z'),
       ...overrides.transaction,
     },
@@ -67,6 +73,9 @@ export function makeDetails(overrides: DetailsOverrides = {}): TransactionDetail
 export const makeTransactionRepo = (): jest.Mocked<TransactionRepository> => ({
   createIfAbsent: jest.fn(),
   findById: jest.fn(),
+  findByIdempotencyKey: jest.fn(),
+  findStale: jest.fn(),
+  claimCharge: jest.fn(),
   reserveStock: jest.fn(),
   attachGatewayTransaction: jest.fn(),
   finalize: jest.fn(),
@@ -75,6 +84,7 @@ export const makeTransactionRepo = (): jest.Mocked<TransactionRepository> => ({
 export const makeGateway = (): jest.Mocked<PaymentGateway> => ({
   charge: jest.fn(),
   getCharge: jest.fn(),
+  findByReference: jest.fn(),
 });
 
 export const makeProductRepo = (): jest.Mocked<ProductRepository> => ({

@@ -24,6 +24,8 @@ export type GatewayError = { readonly kind: 'UNAVAILABLE' } | { readonly kind: '
 export interface PaymentGateway {
   charge(request: ChargeRequest): Promise<Result<GatewayCharge, GatewayError>>;
   getCharge(gatewayTransactionId: string): Promise<Result<GatewayCharge, GatewayError>>;
+  /** Busca un cobro por nuestra referencia; `null` si la pasarela no tiene ninguno. */
+  findByReference(reference: string): Promise<Result<GatewayCharge | null, GatewayError>>;
 }
 
 export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');

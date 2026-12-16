@@ -12,6 +12,7 @@ describe('unwrapResult', () => {
     ['PRODUCT_NOT_FOUND', 404],
     ['TRANSACTION_NOT_FOUND', 404],
     ['INVALID_QUANTITY', 422],
+    ['AMOUNT_TOO_LARGE', 422],
     ['OUT_OF_STOCK', 409],
     ['IDEMPOTENCY_CONFLICT', 409],
     ['PAYMENT_DATA_REJECTED', 422],

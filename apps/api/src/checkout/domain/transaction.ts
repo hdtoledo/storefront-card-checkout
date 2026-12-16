@@ -37,6 +37,8 @@ export interface Transaction extends Amounts {
   readonly statusMessage: string | null;
   readonly gatewayTransactionId: string | null;
   readonly stockReserved: boolean;
+  /** Cuándo se reclamó el intento de cobro; null si nunca se intentó cobrar. */
+  readonly chargeAttemptedAt: Date | null;
   readonly createdAt: Date;
 }
 

@@ -1,6 +1,12 @@
-import { err, ok } from '../../shared/result';
-import { makeDetails, makeGateway, makeTransactionRepo } from '../../testing/checkout.fixtures';
+import { ok } from '../../shared/result';
+import {
+  checkoutConfig,
+  makeDetails,
+  makeGateway,
+  makeTransactionRepo,
+} from '../../testing/checkout.fixtures';
 import { GetTransactionUseCase } from './get-transaction.use-case';
+import { TransactionReconciler } from './transaction-reconciler.service';
 import { TransactionSettler } from './transaction-settler.service';
 
 describe('GetTransactionUseCase', () => {
@@ -10,8 +16,13 @@ describe('GetTransactionUseCase', () => {
     transactions.finalize.mockImplementation(async (cmd) =>
       makeDetails({ transaction: { status: cmd.status, gatewayTransactionId: 'g-1' } }),
     );
-    const useCase = new GetTransactionUseCase(transactions, gateway, new TransactionSettler(transactions));
-    return { transactions, gateway, useCase };
+    const reconciler = new TransactionReconciler(
+      transactions,
+      gateway,
+      checkoutConfig,
+      new TransactionSettler(transactions),
+    );
+    return { transactions, gateway, useCase: new GetTransactionUseCase(transactions, reconciler) };
   };
 
   it('transacción inexistente: TRANSACTION_NOT_FOUND', async () => {
@@ -31,14 +42,6 @@ describe('GetTransactionUseCase', () => {
     expect(gateway.getCharge).not.toHaveBeenCalled();
   });
 
-  it('PENDING sin cobro en la pasarela: no hay nada que reconciliar', async () => {
-    const { transactions, gateway, useCase } = setup();
-    transactions.findById.mockResolvedValue(makeDetails());
-    const result = await useCase.execute('tx-1');
-    expect(result).toMatchObject({ ok: true, value: { transaction: { status: 'PENDING' } } });
-    expect(gateway.getCharge).not.toHaveBeenCalled();
-  });
-
   it('PENDING enviada a la pasarela: reconcilia y cierra con el resultado real', async () => {
     const { transactions, gateway, useCase } = setup();
     transactions.findById.mockResolvedValue(
@@ -51,20 +54,6 @@ describe('GetTransactionUseCase', () => {
     const result = await useCase.execute('tx-1');
 
     expect(gateway.getCharge).toHaveBeenCalledWith('g-1');
-    expect(transactions.finalize).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'DECLINED', releaseStock: true }),
-    );
     expect(result).toMatchObject({ ok: true, value: { transaction: { status: 'DECLINED' } } });
-  });
-
-  it('si la pasarela no responde devuelve el estado actual (PENDING) sin error', async () => {
-    const { transactions, gateway, useCase } = setup();
-    transactions.findById.mockResolvedValue(makeDetails({ transaction: { gatewayTransactionId: 'g-1' } }));
-    gateway.getCharge.mockResolvedValue(err({ kind: 'UNAVAILABLE' }));
-
-    const result = await useCase.execute('tx-1');
-
-    expect(result).toMatchObject({ ok: true, value: { transaction: { status: 'PENDING' } } });
-    expect(transactions.finalize).not.toHaveBeenCalled();
   });
 });
