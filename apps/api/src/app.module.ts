@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
@@ -7,7 +8,12 @@ import { validateEnv } from './config/env.schema';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validate: validateEnv,
+      // .env de la raíz del monorepo (compartido con docker compose) y, como respaldo, el de apps/api.
+      envFilePath: [resolve(__dirname, '../../../.env'), '.env'],
+    }),
     // 60 solicitudes/minuto por IP. Los endpoints de pago/webhook ajustan su límite con @Throttle.
     ThrottlerModule.forRoot({ throttlers: [{ ttl: 60_000, limit: 60 }] }),
   ],
