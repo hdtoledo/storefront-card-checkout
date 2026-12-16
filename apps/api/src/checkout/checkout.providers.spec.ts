@@ -7,6 +7,11 @@ describe('buildCheckoutConfig', () => {
       deliveryFeeCents: 500_000,
       pollAttempts: 8,
       pollIntervalMs: 1500,
+      pollDeadlineMs: 20_000,
+      claimStaleMs: 45_000,
+      expiryMs: 900_000,
+      sweepAgeMs: 120_000,
+      sweepIntervalMs: 60_000,
     });
   });
 });
@@ -24,7 +29,7 @@ describe('buildGatewayConfig', () => {
       publicKey: 'pub_test_x',
       privateKey: 'prv_test_x',
       integritySecret: 'integ_test_x',
-      timeoutMs: 10_000,
+      timeoutMs: 8000,
     });
   });
 

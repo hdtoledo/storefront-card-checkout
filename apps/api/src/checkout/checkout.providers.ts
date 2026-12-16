@@ -3,6 +3,8 @@ import type { CheckoutConfig } from './application/checkout.config';
 import type { GatewayConfig } from './infrastructure/http-payment.gateway';
 
 const CENTS_PER_PESO = 100;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 
 export function buildCheckoutConfig(env: Pick<Env, 'BASE_FEE_COP' | 'DELIVERY_FEE_COP'>): CheckoutConfig {
   return {
@@ -10,6 +12,12 @@ export function buildCheckoutConfig(env: Pick<Env, 'BASE_FEE_COP' | 'DELIVERY_FE
     deliveryFeeCents: env.DELIVERY_FEE_COP * CENTS_PER_PESO,
     pollAttempts: 8,
     pollIntervalMs: 1500,
+    // La solicitud de pago debe responder antes del timeout del balanceador (~60 s).
+    pollDeadlineMs: 20 * SECOND,
+    claimStaleMs: 45 * SECOND,
+    expiryMs: 15 * MINUTE,
+    sweepAgeMs: 2 * MINUTE,
+    sweepIntervalMs: MINUTE,
   };
 }
 
@@ -21,6 +29,7 @@ export function buildGatewayConfig(
     publicKey: env.PAYMENT_PUBLIC_KEY,
     privateKey: env.PAYMENT_PRIVATE_KEY,
     integritySecret: env.PAYMENT_INTEGRITY_SECRET,
-    timeoutMs: 10_000,
+    // Debe ser menor que claimStaleMs: un reclamo caduca después de que su llamada ya terminó.
+    timeoutMs: 8 * SECOND,
   };
 }

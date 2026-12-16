@@ -21,6 +21,7 @@ function buildRow(overrides: Record<string, unknown> = {}) {
     statusMessage: null,
     gatewayTransactionId: null,
     stockReserved: false,
+    chargeAttemptedAt: null,
     version: 0,
     createdAt,
     product: { id: 'p-1', name: 'Camiseta', imageUrl: 'https://example.com/a.png' },
@@ -56,6 +57,7 @@ const expectedDetails = {
     statusMessage: null,
     gatewayTransactionId: null,
     stockReserved: false,
+    chargeAttemptedAt: null,
     createdAt,
   },
   customer: { id: 'c-1', fullName: 'Ana Pérez', email: 'ana@example.com', phone: '3001112233' },
@@ -87,7 +89,7 @@ const p2002 = () => new Prisma.PrismaClientKnownRequestError('x', { code: 'P2002
 
 describe('PrismaTransactionRepository', () => {
   const tx = {
-    customer: { upsert: jest.fn() },
+    customer: { create: jest.fn() },
     transaction: {
       create: jest.fn(),
       updateMany: jest.fn(),
@@ -101,7 +103,7 @@ describe('PrismaTransactionRepository', () => {
   const prisma = {
     $transaction: jest.fn((cb: (client: typeof tx) => Promise<unknown>) => cb(tx)),
     // Lecturas fuera de la transacción interactiva.
-    transaction: { findUnique: jest.fn(), updateMany: jest.fn() },
+    transaction: { findUnique: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() },
   };
   const repository = new PrismaTransactionRepository(prisma as unknown as PrismaService);
 
@@ -122,15 +124,13 @@ describe('PrismaTransactionRepository', () => {
 
     it('crea cliente, transacción y entrega anidada', async () => {
       prisma.transaction.findUnique.mockResolvedValue(null);
-      tx.customer.upsert.mockResolvedValue({ id: 'c-1' });
+      tx.customer.create.mockResolvedValue({ id: 'c-1' });
       tx.transaction.create.mockResolvedValue(buildRow());
 
       const result = await repository.createIfAbsent(checkout);
 
       expect(result).toEqual({ details: expectedDetails, created: true });
-      expect(tx.customer.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { email: 'ana@example.com' } }),
-      );
+      expect(tx.customer.create).toHaveBeenCalledWith({ data: checkout.customer });
       expect(tx.transaction.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -147,7 +147,7 @@ describe('PrismaTransactionRepository', () => {
 
     it('ante P2002 devuelve la transacción ganadora', async () => {
       prisma.transaction.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(buildRow());
-      tx.customer.upsert.mockResolvedValue({ id: 'c-1' });
+      tx.customer.create.mockResolvedValue({ id: 'c-1' });
       tx.transaction.create.mockRejectedValue(p2002());
 
       await expect(repository.createIfAbsent(checkout)).resolves.toEqual({
@@ -159,7 +159,7 @@ describe('PrismaTransactionRepository', () => {
     it('ante P2002 sin ganadora relanza el error', async () => {
       const error = p2002();
       prisma.transaction.findUnique.mockResolvedValue(null);
-      tx.customer.upsert.mockResolvedValue({ id: 'c-1' });
+      tx.customer.create.mockResolvedValue({ id: 'c-1' });
       tx.transaction.create.mockRejectedValue(error);
 
       await expect(repository.createIfAbsent(checkout)).rejects.toBe(error);
@@ -168,7 +168,7 @@ describe('PrismaTransactionRepository', () => {
     it('relanza errores que no son P2002', async () => {
       const error = new Error('db caída');
       prisma.transaction.findUnique.mockResolvedValue(null);
-      tx.customer.upsert.mockRejectedValue(error);
+      tx.customer.create.mockRejectedValue(error);
 
       await expect(repository.createIfAbsent(checkout)).rejects.toBe(error);
     });
@@ -176,7 +176,7 @@ describe('PrismaTransactionRepository', () => {
     it('relanza un error de Prisma con otro código', async () => {
       const error = new Prisma.PrismaClientKnownRequestError('x', { code: 'P2003', clientVersion: '6' });
       prisma.transaction.findUnique.mockResolvedValue(null);
-      tx.customer.upsert.mockRejectedValue(error);
+      tx.customer.create.mockRejectedValue(error);
 
       await expect(repository.createIfAbsent(checkout)).rejects.toBe(error);
     });
@@ -203,6 +203,69 @@ describe('PrismaTransactionRepository', () => {
       prisma.transaction.findUnique.mockResolvedValue(buildRow({ delivery: null }));
 
       await expect(repository.findById('tx-1')).rejects.toThrow('no tiene entrega asociada');
+    });
+  });
+
+  describe('findByIdempotencyKey', () => {
+    it('devuelve null si no existe', async () => {
+      prisma.transaction.findUnique.mockResolvedValue(null);
+
+      await expect(repository.findByIdempotencyKey('key-1')).resolves.toBeNull();
+    });
+
+    it('mapea la fila existente', async () => {
+      prisma.transaction.findUnique.mockResolvedValue(buildRow());
+
+      await expect(repository.findByIdempotencyKey('key-1')).resolves.toEqual(expectedDetails);
+    });
+  });
+
+  describe('findStale', () => {
+    it('lista PENDING anteriores al umbral, ordenadas y acotadas', async () => {
+      const olderThan = new Date('2026-01-01T00:00:00.000Z');
+      prisma.transaction.findMany.mockResolvedValue([buildRow(), buildRow({ id: 'tx-2' })]);
+
+      const result = await repository.findStale(olderThan, 25);
+
+      expect(result).toHaveLength(2);
+      expect(result[0]).toEqual(expectedDetails);
+      expect(prisma.transaction.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: 'PENDING', createdAt: { lt: olderThan } },
+          orderBy: { createdAt: 'asc' },
+          take: 25,
+        }),
+      );
+    });
+
+    it('devuelve arreglo vacío si no hay filas', async () => {
+      prisma.transaction.findMany.mockResolvedValue([]);
+
+      await expect(repository.findStale(new Date(), 10)).resolves.toEqual([]);
+    });
+  });
+
+  describe('claimCharge', () => {
+    const staleBefore = new Date('2026-01-01T00:00:00.000Z');
+
+    it('count 1 -> true y filtra por sin intento o intento vencido', async () => {
+      prisma.transaction.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(repository.claimCharge('tx-1', staleBefore)).resolves.toBe(true);
+      expect(prisma.transaction.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'tx-1',
+          status: 'PENDING',
+          OR: [{ chargeAttemptedAt: null }, { chargeAttemptedAt: { lt: staleBefore } }],
+        },
+        data: { chargeAttemptedAt: expect.any(Date), version: { increment: 1 } },
+      });
+    });
+
+    it('count 0 -> false', async () => {
+      prisma.transaction.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(repository.claimCharge('tx-1', staleBefore)).resolves.toBe(false);
     });
   });
 

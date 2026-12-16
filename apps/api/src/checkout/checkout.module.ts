@@ -9,6 +9,8 @@ import { PayTransactionUseCase } from './application/pay-transaction.use-case';
 import { PAYMENT_GATEWAY } from './application/ports/payment-gateway.port';
 import { SLEEPER } from './application/ports/sleeper.port';
 import { TRANSACTION_REPOSITORY } from './application/ports/transaction.repository';
+import { StaleTransactionSweeper } from './application/stale-transaction-sweeper.service';
+import { TransactionReconciler } from './application/transaction-reconciler.service';
 import { TransactionSettler } from './application/transaction-settler.service';
 import { buildCheckoutConfig, buildGatewayConfig } from './checkout.providers';
 import { HttpPaymentGateway } from './infrastructure/http-payment.gateway';
@@ -27,6 +29,8 @@ type EnvConfig = ConfigService<Env, true>;
     PayTransactionUseCase,
     GetTransactionUseCase,
     TransactionSettler,
+    TransactionReconciler,
+    StaleTransactionSweeper,
     { provide: TRANSACTION_REPOSITORY, useClass: PrismaTransactionRepository },
     { provide: SLEEPER, useClass: TimerSleeper },
     {

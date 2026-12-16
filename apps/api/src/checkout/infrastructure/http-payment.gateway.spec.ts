@@ -157,6 +157,82 @@ describe('HttpPaymentGateway', () => {
     });
   });
 
+  describe('findByReference', () => {
+    it('devuelve el primer elemento y codifica la referencia en la URL', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        jsonResponse(200, {
+          data: [
+            { id: 'g-9', status: 'APPROVED', status_message: 'ok' },
+            { id: 'g-10', status: 'PENDING' },
+          ],
+        }),
+      );
+
+      const result = await gateway.findByReference('ORD 1&x=y');
+
+      expect(result).toEqual({
+        ok: true,
+        value: { gatewayTransactionId: 'g-9', status: 'APPROVED', statusMessage: 'ok' },
+      });
+      const [url, init] = fetchSpy.mock.calls[0] ?? [];
+      expect(url).toBe(`${config.apiUrl}/transactions?reference=ORD%201%26x%3Dy`);
+      expect(init?.method).toBe('GET');
+      expect(init?.headers).toMatchObject({ Authorization: `Bearer ${config.privateKey}` });
+    });
+
+    it('statusMessage ausente -> null', async () => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse(200, { data: [{ id: 'g-9', status: 'PENDING' }] }));
+
+      await expect(gateway.findByReference('ORD-1')).resolves.toEqual({
+        ok: true,
+        value: { gatewayTransactionId: 'g-9', status: 'PENDING', statusMessage: null },
+      });
+    });
+
+    it('lista vacía -> ok(null)', async () => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse(200, { data: [] }));
+
+      await expect(gateway.findByReference('ORD-1')).resolves.toEqual({ ok: true, value: null });
+    });
+
+    it.each([404, 500, 401])('estado %d -> UNAVAILABLE', async (status) => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse(status, {}));
+
+      await expect(gateway.findByReference('ORD-1')).resolves.toEqual({
+        ok: false,
+        error: { kind: 'UNAVAILABLE' },
+      });
+      expectNoSecretsLogged();
+    });
+
+    it.each([400, 422])('estado %d -> REJECTED', async (status) => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse(status, {}));
+
+      await expect(gateway.findByReference('ORD-1')).resolves.toEqual({
+        ok: false,
+        error: { kind: 'REJECTED' },
+      });
+    });
+
+    it('fetch que lanza -> UNAVAILABLE', async () => {
+      fetchSpy.mockRejectedValue(new Error('red'));
+
+      await expect(gateway.findByReference('ORD-1')).resolves.toEqual({
+        ok: false,
+        error: { kind: 'UNAVAILABLE' },
+      });
+    });
+
+    it('data que no es arreglo -> UNAVAILABLE', async () => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse(200, { data: { id: 'g-1' } }));
+
+      await expect(gateway.findByReference('ORD-1')).resolves.toEqual({
+        ok: false,
+        error: { kind: 'UNAVAILABLE' },
+      });
+    });
+  });
+
   describe('getCharge', () => {
     it('consulta la transacción con la llave privada y el id codificado', async () => {
       fetchSpy.mockResolvedValueOnce(

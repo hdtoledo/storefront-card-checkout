@@ -40,6 +40,7 @@ function toDetails(row: TransactionRow): TransactionDetails {
       statusMessage: transaction.statusMessage,
       gatewayTransactionId: transaction.gatewayTransactionId,
       stockReserved: transaction.stockReserved,
+      chargeAttemptedAt: transaction.chargeAttemptedAt,
       createdAt: transaction.createdAt,
     },
     customer: {
@@ -73,11 +74,8 @@ export class PrismaTransactionRepository implements TransactionRepository {
 
     try {
       const created = await this.prisma.$transaction(async (tx) => {
-        const customer = await tx.customer.upsert({
-          where: { email: input.customer.email },
-          update: { fullName: input.customer.fullName, phone: input.customer.phone },
-          create: input.customer,
-        });
+        // Un cliente por compra: no se reescriben los datos de otra compra con el mismo email.
+        const customer = await tx.customer.create({ data: input.customer });
         return tx.transaction.create({
           data: {
             reference: input.reference,
@@ -112,6 +110,30 @@ export class PrismaTransactionRepository implements TransactionRepository {
   async findById(id: string): Promise<TransactionDetails | null> {
     const row = await this.prisma.transaction.findUnique({ where: { id }, include });
     return row ? toDetails(row) : null;
+  }
+
+  async findStale(olderThan: Date, limit: number): Promise<TransactionDetails[]> {
+    // Usa el índice (status, createdAt); el límite acota el lote.
+    const rows = await this.prisma.transaction.findMany({
+      where: { status: 'PENDING', createdAt: { lt: olderThan } },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+      include,
+    });
+    return rows.map(toDetails);
+  }
+
+  async claimCharge(transactionId: string, staleBefore: Date): Promise<boolean> {
+    // UPDATE condicional: solo una solicitud concurrente obtiene count = 1.
+    const claimed = await this.prisma.transaction.updateMany({
+      where: {
+        id: transactionId,
+        status: 'PENDING',
+        OR: [{ chargeAttemptedAt: null }, { chargeAttemptedAt: { lt: staleBefore } }],
+      },
+      data: { chargeAttemptedAt: new Date(), version: { increment: 1 } },
+    });
+    return claimed.count === 1;
   }
 
   async reserveStock(transactionId: string): Promise<boolean> {
@@ -194,7 +216,7 @@ export class PrismaTransactionRepository implements TransactionRepository {
     return details;
   }
 
-  private async findByIdempotencyKey(idempotencyKey: string): Promise<TransactionDetails | null> {
+  async findByIdempotencyKey(idempotencyKey: string): Promise<TransactionDetails | null> {
     const row = await this.prisma.transaction.findUnique({ where: { idempotencyKey }, include });
     return row ? toDetails(row) : null;
   }

@@ -24,6 +24,7 @@ const details: TransactionDetails = {
     statusMessage: null,
     gatewayTransactionId: null,
     stockReserved: false,
+    chargeAttemptedAt: null,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
   },
   customer: { id: 'c-1', fullName: 'Ana Pérez', email: 'ana@example.com', phone: '3001112233' },

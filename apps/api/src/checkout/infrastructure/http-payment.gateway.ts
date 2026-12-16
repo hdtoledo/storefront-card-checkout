@@ -17,13 +17,14 @@ export interface GatewayConfig {
   readonly timeoutMs: number;
 }
 
-const chargeSchema = z.object({
-  data: z.object({
-    id: z.string().min(1),
-    status: z.enum(['PENDING', 'APPROVED', 'DECLINED', 'VOIDED', 'ERROR']),
-    status_message: z.string().nullish(),
-  }),
+const chargeData = z.object({
+  id: z.string().min(1),
+  status: z.enum(['PENDING', 'APPROVED', 'DECLINED', 'VOIDED', 'ERROR']),
+  status_message: z.string().nullish(),
 });
+
+const chargeSchema = z.object({ data: chargeData });
+const listSchema = z.object({ data: z.array(chargeData) });
 
 const merchantSchema = z.object({
   data: z.object({
@@ -79,6 +80,27 @@ export class HttpPaymentGateway implements PaymentGateway {
       { Authorization: `Bearer ${this.config.privateKey}` },
     );
     return response.ok ? this.parseCharge(response.value) : response;
+  }
+
+  async findByReference(reference: string): Promise<Result<GatewayCharge | null, GatewayError>> {
+    const response = await this.send(
+      'GET',
+      `/transactions?reference=${encodeURIComponent(reference)}`,
+      { Authorization: `Bearer ${this.config.privateKey}` },
+    );
+    if (!response.ok) return response;
+    const parsed = listSchema.safeParse(response.value);
+    if (!parsed.success) return this.unavailable('búsqueda por referencia con forma inesperada');
+    const [first] = parsed.data.data;
+    return ok(
+      first
+        ? {
+            gatewayTransactionId: first.id,
+            status: first.status,
+            statusMessage: first.status_message ?? null,
+          }
+        : null,
+    );
   }
 
   /** SHA-256(referencia + monto + moneda + secreto de integridad), calculado solo en el servidor. */
