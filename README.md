@@ -11,6 +11,14 @@ Tienda de un solo producto-a-la-vez con **pago con tarjeta** contra una pasarela
 
 > El pago aprobado tarda entre 5 y 20 s en el sandbox: la API sondea a la pasarela hasta tener un resultado definitivo.
 
+## Capturas
+
+| Catálogo (escritorio) | Ruta inexistente: 404 real con página de la marca |
+|---|---|
+| ![Catálogo](docs/screenshots/catalogo-escritorio.jpg) | ![404](docs/screenshots/pagina-404.jpg) |
+
+El diseño es mobile-first (probado a 375 px, el ancho de un iPhone SE, sin desbordes horizontales): una columna en móvil, dos en tablet y tres en escritorio.
+
 ## Stack
 
 - **Frontend:** React 19 + TypeScript, **Redux Toolkit** (Flux), Vite, Tailwind CSS v4, Lucide, Zod. Jest + Testing Library.
@@ -146,6 +154,7 @@ Errores en formato estándar: `{ success:false, statusCode, error, message, code
 | Exposición de datos | Sin PAN/CVC en el sistema; email enmascarado en consultas; ids no adivinables; secretos en SSM, `.env` fuera de Git |
 | Configuración insegura | `helmet`, CORS por lista, validación de entorno que falla cerrada, https obligatorio en producción, CSP/HSTS/`X-Frame-Options`/`Referrer-Policy`/`Permissions-Policy` en CloudFront |
 | Fallos de diseño | Montos del servidor, idempotencia, reclamo atómico, máquina de estados sin retrocesos |
+| Manejo de errores y rutas | API: 404/400/413/422/429/5xx en JSON estándar sin detalles internos. Front: rutas desconocidas responden un **404 real** con página de la marca (CloudFront Function, no el XML crudo de S3); `/.env`, `/admin` y similares dan 404. Pantallas de error y de configuración inválida en la app |
 | Control de acceso / abuso | Rate limiting (60/min global, 10/min en escrituras de dinero), ALB accesible solo desde CloudFront, RDS privada |
 | Componentes vulnerables | Dependencias fijadas por `package-lock.json`; imagen sin root; escaneo de ECR al subir |
 
