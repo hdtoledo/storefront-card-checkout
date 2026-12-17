@@ -18,9 +18,12 @@ export function ProductCardSkeleton() {
           <Skeleton className="h-8 w-32" />
           <Skeleton className="h-6 w-24 rounded-full" />
         </div>
-        <div className="flex items-center gap-3">
-          <Skeleton className="h-12 w-[8.125rem] shrink-0 rounded-xl" />
-          <Skeleton className="h-12 flex-1 rounded-xl" />
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <Skeleton className="h-4 w-16" />
+            <Skeleton className="h-12 w-[8.125rem] shrink-0 rounded-xl" />
+          </div>
+          <Skeleton className="h-12 w-full rounded-xl" />
         </div>
       </div>
     </div>

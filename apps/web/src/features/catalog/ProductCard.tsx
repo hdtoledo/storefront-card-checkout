@@ -48,7 +48,10 @@ export function ProductCard({ product, priority = false, onBuy }: ProductCardPro
           <StockLabel stock={product.stock} />
         </div>
 
-        <div className="flex items-center gap-3">
+        {/* Selector sobre el botón: la etiqueta "Pagar con tarjeta" se lee completa en cualquier ancho. */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm font-medium text-ink-soft">Cantidad</span>
           <div
             role="group"
             aria-label={`Cantidad de ${product.name}`}
@@ -76,23 +79,16 @@ export function ProductCard({ product, priority = false, onBuy }: ProductCardPro
               <Plus aria-hidden="true" className="size-4" />
             </button>
           </div>
+          </div>
 
           <Button
-            className="min-w-0 flex-1 whitespace-nowrap px-3 @[24rem]:px-5"
+            className="w-full"
             disabled={soldOut}
             aria-label={soldOut ? undefined : `Pagar con tarjeta ${product.name}`}
             icon={<CreditCard aria-hidden="true" className="size-5 shrink-0" />}
             onClick={() => onBuy(product.id, safeQuantity)}
           >
-            {soldOut ? (
-              'Agotado'
-            ) : (
-              <>
-                {/* Con la tarjeta angosta no cabe la etiqueta completa junto al selector de cantidad. */}
-                <span className="@[24rem]:hidden">Pagar</span>
-                <span className="hidden @[24rem]:inline">Pagar con tarjeta</span>
-              </>
-            )}
+            {soldOut ? 'Agotado' : 'Pagar con tarjeta'}
           </Button>
         </div>
       </div>
