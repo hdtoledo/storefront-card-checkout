@@ -208,6 +208,7 @@ Este proyecto se construyó con **Claude Code** como asistente de programación,
 - Subagentes para escribir pruebas de adaptadores y de la interfaz, y para ejecutar lint, build y tests.
 - **Revisiones de seguridad y de UI/accesibilidad por IA** sobre el código (pagos, concurrencia, almacenamiento en el navegador). Encontraron defectos reales que se corrigieron: carreras de doble cobro, expiración que podía cancelar un pago en curso, camino de doble cobro en el front, entre otros.
 - Las decisiones se contrastaron con la documentación del proveedor y con pruebas reales contra el sandbox (acceptance token de un solo uso, búsqueda por referencia, CORS para tokenizar desde el navegador).
+- **Imágenes de producto generadas con IA** (Antigravity/Gemini): son ilustrativas, sin marcas ni logotipos reales, por lo que no hay derechos de terceros. Se optimizan a WebP en dos tamaños (800 y 400 px, ~4-20 KB c/u) y se sirven con `srcset`.
 
 ## Limitaciones conocidas
 

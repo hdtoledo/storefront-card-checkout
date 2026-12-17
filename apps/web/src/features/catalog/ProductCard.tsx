@@ -1,6 +1,7 @@
 import { CreditCard, Minus, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '../../components/ui/Button'
+import { PRODUCT_SIZES, productSrcSet } from '../../lib/images'
 import { formatCop } from '../../lib/money'
 import type { Product } from '../../lib/schemas'
 
@@ -25,10 +26,13 @@ export function ProductCard({ product, priority = false, onBuy }: ProductCardPro
       <div className="aspect-[4/3] bg-paper">
         <img
           src={product.imageUrl}
+          srcSet={productSrcSet(product.imageUrl)}
+          sizes={PRODUCT_SIZES}
           alt={product.name}
-          width={320}
-          height={240}
+          width={800}
+          height={600}
           loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
           decoding="async"
           className="size-full object-cover"
         />

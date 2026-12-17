@@ -5,6 +5,7 @@ import { BrandMark } from '../../components/ui/BrandMark'
 import { Button } from '../../components/ui/Button'
 import { Modal } from '../../components/ui/Modal'
 import { messageFor } from '../../lib/errors'
+import { smallImage } from '../../lib/images'
 import { formatCop } from '../../lib/money'
 import type { Quote } from '../../lib/schemas'
 import { checkoutReset, detailsEditRequested, fetchQuote, submitPayment } from './checkoutSlice'
@@ -104,7 +105,7 @@ function QuoteDetails({ quote }: { quote: Quote }) {
     <div className="space-y-5">
       <div className="flex items-center gap-4">
         <img
-          src={product.imageUrl}
+          src={smallImage(product.imageUrl)}
           alt=""
           width={96}
           height={72}
