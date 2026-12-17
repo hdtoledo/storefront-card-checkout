@@ -414,6 +414,15 @@ resource "aws_cloudfront_response_headers_policy" "security" {
   }
 }
 
+# Rutas desconocidas del front: 404 real con página de la marca (sin esto, S3 devuelve un 403 XML crudo).
+resource "aws_cloudfront_function" "not_found" {
+  name    = "${local.name}-not-found"
+  runtime = "cloudfront-js-2.0"
+  comment = "404 de marca para rutas desconocidas del front"
+  publish = true
+  code    = file("${path.module}/not-found.js")
+}
+
 resource "aws_cloudfront_distribution" "main" {
   enabled             = true
   is_ipv6_enabled     = true
@@ -452,6 +461,11 @@ resource "aws_cloudfront_distribution" "main" {
     compress                   = true
     cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id
     response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.not_found.arn
+    }
   }
 
   # La configuración de ejecución nunca se cachea: un cambio de entorno aplica al instante.
