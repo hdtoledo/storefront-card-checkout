@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/coverage
+.git
+.env
+.env.*
+!.env.example
+.relevo
+.claude
+*.pdf
+infra
+apps/web/**
+!apps/web/package.json
+**/*.spec.ts
+**/*.log
