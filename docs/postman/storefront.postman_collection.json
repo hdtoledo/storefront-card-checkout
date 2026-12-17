@@ -1,0 +1,191 @@
+{
+  "info": {
+    "name": "Storefront Card Checkout API",
+    "description": "API de checkout con tarjeta. Ejecuta las peticiones en orden: Productos → Cotización → Crear transacción → Pagar → Consultar → Entrega.\n\nLa tarjeta se tokeniza en el navegador con la llave pública; para probar por Postman usa la petición «0. Tokenizar tarjeta (pasarela)» y rellena la variable publicKey del entorno.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "idempotencyKey", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "0. Tokenizar tarjeta (pasarela)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('token creado', () => pm.expect(body.data.id).to.be.a('string'));",
+              "pm.environment.set('cardToken', body.data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{publicKey}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"number\": \"4242424242424242\",\n  \"cvc\": \"123\",\n  \"exp_month\": \"12\",\n  \"exp_year\": \"30\",\n  \"card_holder\": \"Ana Perez\"\n}"
+        },
+        "url": { "raw": "{{paymentApiUrl}}/tokens/cards", "host": ["{{paymentApiUrl}}"], "path": ["tokens", "cards"] },
+        "description": "Tarjeta de prueba aprobada (4242…). La rechazada es 4111 1111 1111 1111. Solo llave PÚBLICA: nunca uses la privada en Postman compartido."
+      }
+    },
+    {
+      "name": "1. Listar productos (stock)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));",
+              "const products = pm.response.json();",
+              "pm.test('hay productos', () => pm.expect(products.length).to.be.above(0));",
+              "const available = products.find(p => p.stock > 0) || products[0];",
+              "pm.environment.set('productId', available.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/products", "host": ["{{baseUrl}}"], "path": ["products"] }
+      }
+    },
+    {
+      "name": "2. Detalle de producto",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/products/{{productId}}", "host": ["{{baseUrl}}"], "path": ["products", "{{productId}}"] }
+      }
+    },
+    {
+      "name": "3. Cotización (montos del servidor)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));",
+              "const q = pm.response.json();",
+              "pm.test('total = producto + tarifa + envío', () => pm.expect(q.amounts.totalCents).to.eql(q.amounts.productAmountCents + q.amounts.baseFeeCents + q.amounts.deliveryFeeCents));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/quotes?productId={{productId}}&quantity=1",
+          "host": ["{{baseUrl}}"],
+          "path": ["quotes"],
+          "query": [
+            { "key": "productId", "value": "{{productId}}" },
+            { "key": "quantity", "value": "1" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. Crear transacción (PENDING, idempotente)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('201 PENDING', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().status).to.eql('PENDING'); });",
+              "pm.environment.set('transactionId', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 1,\n  \"customer\": { \"fullName\": \"Ana Pérez\", \"email\": \"ana@example.com\", \"phone\": \"3001234567\" },\n  \"delivery\": { \"address\": \"Calle 10 # 20-30\", \"city\": \"Medellín\", \"region\": \"Antioquia\", \"phone\": \"3001234567\" }\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/transactions", "host": ["{{baseUrl}}"], "path": ["transactions"] },
+        "description": "Reintentar con la misma Idempotency-Key devuelve la misma transacción (200)."
+      }
+    },
+    {
+      "name": "5. Pagar la transacción",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));",
+              "pm.test('estado final o PENDING', () => pm.expect(['APPROVED','DECLINED','ERROR','PENDING']).to.include(pm.response.json().status));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"cardToken\": \"{{cardToken}}\",\n  \"installments\": 1\n}" },
+        "url": {
+          "raw": "{{baseUrl}}/transactions/{{transactionId}}/payment",
+          "host": ["{{baseUrl}}"],
+          "path": ["transactions", "{{transactionId}}", "payment"]
+        },
+        "description": "Reserva stock, cobra y sondea a la pasarela (puede tardar hasta ~20 s). Nunca cobra dos veces la misma transacción."
+      }
+    },
+    {
+      "name": "6. Consultar transacción",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/transactions/{{transactionId}}", "host": ["{{baseUrl}}"], "path": ["transactions", "{{transactionId}}"] },
+        "description": "Si sigue PENDING, la API la concilia con la pasarela."
+      }
+    },
+    {
+      "name": "7. Entrega de la transacción",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/deliveries/by-transaction/{{transactionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["deliveries", "by-transaction", "{{transactionId}}"]
+        }
+      }
+    },
+    {
+      "name": "8. Salud",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }
+      }
+    }
+  ]
+}
