@@ -37,7 +37,10 @@ export function ProductCard({ product, priority = false, onBuy }: ProductCardPro
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="space-y-1">
           <h2 className="font-display text-lg font-bold leading-tight tracking-tight">{product.name}</h2>
-          <p className="line-clamp-2 text-sm leading-snug text-ink-soft">{product.description}</p>
+          {/* min-h = 2 líneas: la tarjeta mide lo mismo (y como su skeleton) aunque la descripción sea corta. */}
+          <p className="line-clamp-2 min-h-[2.4rem] text-sm leading-snug text-ink-soft">
+            {product.description}
+          </p>
         </div>
 
         <div className="mt-auto flex items-end justify-between gap-3">
