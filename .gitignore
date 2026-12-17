@@ -16,6 +16,17 @@ coverage/
 .relevo/
 .claude/
 
+# Terraform: estado local (contiene secretos) y variables con valores reales
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+infra/tfplan
+infra/.terraform.lock.hcl.bak
+
+# configuración de ejecución del front (la genera el despliegue)
+apps/web/public/config.js
+
 # sistema / editor
 .DS_Store
 Thumbs.db

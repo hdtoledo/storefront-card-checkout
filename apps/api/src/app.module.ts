@@ -6,6 +6,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { CatalogModule } from './catalog/catalog.module';
 import { CheckoutModule } from './checkout/checkout.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { HealthController } from './common/http/health.controller';
 import { PrismaModule } from './infrastructure/prisma/prisma.module';
 import { validateEnv } from './config/env.schema';
 
@@ -23,6 +24,7 @@ import { validateEnv } from './config/env.schema';
     CatalogModule,
     CheckoutModule,
   ],
+  controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
