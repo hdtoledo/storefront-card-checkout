@@ -14,6 +14,12 @@ const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
 
 /**
+ * Elemento que abrió el flujo. Se conserva entre modales consecutivos (tarjeta → resumen): el segundo
+ * se monta cuando el foco ya está en <body>, y al cerrar hay que devolverlo al botón original.
+ */
+let opener: HTMLElement | null = null
+
+/**
  * Capa frontal sobre un fondo difuminado (patrón "backdrop"): en móvil sube desde abajo como una
  * hoja; en pantallas grandes se centra. Maneja Esc, foco atrapado, restauración de foco y scroll.
  */
@@ -28,7 +34,8 @@ export function Modal({ title, onClose, children, footer, dismissible = true }: 
   })
 
   useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== document.body) opener = active
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
 
@@ -62,7 +69,7 @@ export function Modal({ title, onClose, children, footer, dismissible = true }: 
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       document.body.style.overflow = previousOverflow
-      previouslyFocused?.focus?.()
+      opener?.focus?.()
     }
     // Una sola vez al montar: cambiar `dismissible` (p. ej. al procesar un pago) no debe mover el foco.
   }, [])

@@ -21,7 +21,9 @@ export function ProductGrid() {
   if (catalog.products.length === 0 && (catalog.status === 'idle' || catalog.status === 'loading')) {
     return (
       <div aria-busy="true" className={GRID}>
-        <span className="sr-only">Cargando productos</span>
+        <span role="status" className="sr-only">
+          Cargando productos
+        </span>
         {Array.from({ length: SKELETON_COUNT }, (_, index) => (
           <ProductCardSkeleton key={index} />
         ))}

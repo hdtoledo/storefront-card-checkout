@@ -21,7 +21,8 @@ export function ProductCard({ product, priority = false, onBuy }: ProductCardPro
   const safeQuantity = Math.min(quantity, Math.max(max, 1))
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
+    // @container: la etiqueta del botón depende del ancho de la TARJETA, no de la pantalla.
+    <article className="@container flex flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
       <div className="aspect-[4/3] bg-paper">
         <img
           src={product.imageUrl}
@@ -77,7 +78,7 @@ export function ProductCard({ product, priority = false, onBuy }: ProductCardPro
           </div>
 
           <Button
-            className="min-w-0 flex-1 whitespace-nowrap px-3 sm:px-5"
+            className="min-w-0 flex-1 whitespace-nowrap px-3 @[24rem]:px-5"
             disabled={soldOut}
             aria-label={soldOut ? undefined : `Pagar con tarjeta ${product.name}`}
             icon={<CreditCard aria-hidden="true" className="size-5 shrink-0" />}
@@ -87,9 +88,9 @@ export function ProductCard({ product, priority = false, onBuy }: ProductCardPro
               'Agotado'
             ) : (
               <>
-                {/* En 375 px no cabe la etiqueta completa junto al selector de cantidad. */}
-                <span className="sm:hidden">Pagar</span>
-                <span className="hidden sm:inline">Pagar con tarjeta</span>
+                {/* Con la tarjeta angosta no cabe la etiqueta completa junto al selector de cantidad. */}
+                <span className="@[24rem]:hidden">Pagar</span>
+                <span className="hidden @[24rem]:inline">Pagar con tarjeta</span>
               </>
             )}
           </Button>

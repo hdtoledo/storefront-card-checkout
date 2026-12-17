@@ -2,6 +2,8 @@
  * @jest-environment-options {"url": "https://tienda.example.com/"}
  */
 // jsdom no permite redefinir `window.location`: el host no local se fija por entorno de este archivo.
+export {} // módulo propio: evita que sus declaraciones choquen con las de env.local.spec.ts
+
 type EnvModule = typeof import('./env')
 
 const VALID = {

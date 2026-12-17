@@ -73,12 +73,34 @@ describe('request', () => {
 
   it('la señal enviada a fetch se aborta con la del llamador', async () => {
     const controller = new AbortController()
-    fetchMock.mockResolvedValue(respond(200, { value: 1 }))
-    await request('/x', schema, { signal: controller.signal })
+    fetchMock.mockReturnValue(new Promise(() => undefined))
+    void request('/x', schema, { signal: controller.signal })
     const sent = lastCall().init.signal as AbortSignal
     expect(sent.aborted).toBe(false)
     controller.abort()
     expect(sent.aborted).toBe(true)
+  })
+
+  it('sin señal del llamador, fetch recibe igualmente una señal propia', async () => {
+    fetchMock.mockResolvedValue(respond(200, { value: 1 }))
+    await request('/x', schema)
+    expect(lastCall().init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('libera el temporizador (clearTimeout) tras una respuesta correcta', async () => {
+    const spy = jest.spyOn(globalThis, 'clearTimeout')
+    fetchMock.mockResolvedValue(respond(200, { value: 1 }))
+    await request('/x', schema)
+    expect(spy).toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it('libera el temporizador (clearTimeout) tras un error de red', async () => {
+    const spy = jest.spyOn(globalThis, 'clearTimeout')
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(request('/x', schema)).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+    expect(spy).toHaveBeenCalled()
+    spy.mockRestore()
   })
 
   it('si vence el plazo (señal propia, no del llamador) es NETWORK_ERROR', async () => {
@@ -136,6 +158,40 @@ describe('api', () => {
     expect(url).toBe(`${env.apiUrl}/transactions/tx%2F1/payment`)
     expect(init.method).toBe('POST')
     expect(init.body).toBe(JSON.stringify({ cardToken: 'tok_test', installments: 1 }))
+  })
+
+  describe('plazos', () => {
+    afterEach(() => jest.useRealTimers())
+
+    async function sentSignalAfter(call: () => Promise<unknown>, ms: number[]): Promise<boolean[]> {
+      jest.useFakeTimers()
+      fetchMock.mockReturnValue(new Promise(() => undefined))
+      void call()
+      const sent = lastCall().init.signal as AbortSignal
+      const states: boolean[] = []
+      let elapsed = 0
+      for (const target of ms) {
+        jest.advanceTimersByTime(target - elapsed)
+        elapsed = target
+        states.push(sent.aborted)
+      }
+      return states
+    }
+
+    it('payTransaction usa 50 s: a los 15 s no aborta y a los 50 s sí', async () => {
+      const states = await sentSignalAfter(() => api.payTransaction('tx-1', 'tok', 1), [15_000, 49_999, 50_000])
+      expect(states).toEqual([false, false, true])
+    })
+
+    it.each([
+      ['listProducts', () => api.listProducts()],
+      ['getQuote', () => api.getQuote('p1', 1)],
+      ['createTransaction', () => api.createTransaction({} as Parameters<typeof api.createTransaction>[0], 'k')],
+      ['getTransaction', () => api.getTransaction('tx-1')],
+    ])('%s usa 15 s', async (_name, call) => {
+      const states = await sentSignalAfter(call, [14_999, 15_000])
+      expect(states).toEqual([false, true])
+    })
   })
 
   it('getTransaction pide /transactions/:id', async () => {

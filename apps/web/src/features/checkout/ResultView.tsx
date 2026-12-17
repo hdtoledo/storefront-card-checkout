@@ -63,9 +63,19 @@ export function ResultView() {
   // Se agotaron las consultas automáticas sin respuesta definitiva.
   const [exhausted, setExhausted] = useState(false)
   const [round, setRound] = useState(0)
+  const [paused, setPaused] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
-  const backToStore = () => dispatch(checkoutReset())
+  // Con el pago sin confirmar, volver a la tienda borra la referencia: se pide confirmación una vez.
+  const [confirmingLeave, setConfirmingLeave] = useState(false)
+  const unresolved = !transaction || transaction.status === 'PENDING'
+  const backToStore = () => {
+    if (unresolved && !confirmingLeave) {
+      setConfirmingLeave(true)
+      return
+    }
+    dispatch(checkoutReset())
+  }
   const retry = () => {
     setExhausted(false)
     setRound((current) => current + 1)
@@ -73,50 +83,54 @@ export function ResultView() {
 
   // El botón que tenía el foco desaparece al cambiar de pantalla: el foco pasa al título del
   // resultado (y se repite si el estado cambia, p. ej. de PENDING a APPROVED).
+  const errorPanel = !transaction && exhausted
   useEffect(() => {
     headingRef.current?.focus()
-  }, [status])
+  }, [status, errorPanel])
 
   // Recuperación tras recargar: si no hay datos o sigue PENDING, se consulta el estado real.
   useEffect(() => {
     if (!transactionId || (status && status !== 'PENDING')) return
+    let cancelled = false
     let polls = 0
-    let inflight: { abort: () => void } | undefined
-    const request = () => {
-      inflight?.abort() // una respuesta vieja nunca pisa a una más reciente
+    let inflight: (Promise<unknown> & { abort: () => void }) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    // Encadenado: la siguiente consulta sale DESPUÉS de que termina la anterior. Así una consulta lenta
+    // (el servidor concilia con la pasarela, hasta ~8 s) llega a completarse en vez de abortarse cada 2 s.
+    const tick = async () => {
+      if (cancelled) return
       inflight = dispatch(refreshTransaction(transactionId))
-    }
-    request()
-    const timer = setInterval(() => {
+      await inflight
+      if (cancelled) return
       polls += 1
       if (polls >= MAX_POLLS) {
-        clearInterval(timer)
         setExhausted(true)
         return
       }
-      request()
-    }, POLL_INTERVAL_MS)
+      timer = setTimeout(() => void tick(), POLL_INTERVAL_MS)
+    }
+    void tick()
+
     return () => {
-      clearInterval(timer)
+      cancelled = true
+      clearTimeout(timer)
       inflight?.abort()
     }
   }, [dispatch, transactionId, status, round])
 
-  // Regreso automático a la tienda cuando el resultado ya es definitivo.
+  // Regreso automático a la tienda cuando el resultado ya es definitivo. Se pausa mientras el usuario
+  // interactúa con la pantalla (copiar la referencia, leer con un lector de pantalla): WCAG 2.2.1.
   useEffect(() => {
-    if (!status || status === 'PENDING') return
-    const timer = setInterval(() => {
-      setSeconds((current) => {
-        if (current <= 1) {
-          clearInterval(timer)
-          dispatch(checkoutReset())
-          return 0
-        }
-        return current - 1
-      })
-    }, 1000)
+    if (!status || status === 'PENDING' || paused) return
+    const timer = setInterval(() => setSeconds((current) => Math.max(current - 1, 0)), 1000)
     return () => clearInterval(timer)
-  }, [dispatch, status])
+  }, [status, paused])
+
+  // La salida va en un efecto (no dentro del updater de estado): es una acción con efectos secundarios.
+  useEffect(() => {
+    if (seconds === 0 && status && status !== 'PENDING') dispatch(checkoutReset())
+  }, [seconds, status, dispatch])
 
   if (!transaction) {
     // Nunca se pudo consultar: salida explícita, no un skeleton eterno.
@@ -138,8 +152,9 @@ export function ResultView() {
             <Button className="w-full" icon={<RefreshCw aria-hidden="true" className="size-5" />} onClick={retry}>
               Consultar de nuevo
             </Button>
+            <LeaveWarning show={confirmingLeave} />
             <Button variant="secondary" className="w-full" onClick={backToStore}>
-              Volver a la tienda
+              {confirmingLeave ? 'Sí, volver igual' : 'Volver a la tienda'}
             </Button>
           </div>
         </section>
@@ -155,6 +170,11 @@ export function ResultView() {
   return (
     <section
       aria-busy={pending && !exhausted}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      // El foco inicial automático en el título no debe pausar el contador; el de un control sí.
+      onFocus={(event) => event.target !== headingRef.current && setPaused(true)}
+      onBlur={() => setPaused(false)}
       className="mx-auto w-full max-w-lg space-y-6 rounded-3xl border border-line bg-surface p-6 shadow-sm sm:p-8"
     >
       <div className="flex flex-col items-center gap-4 text-center">
@@ -191,6 +211,7 @@ export function ResultView() {
       </dl>
 
       <div className="space-y-2">
+        <LeaveWarning show={confirmingLeave && pending} />
         {pending && exhausted && (
           <Button className="w-full" icon={<RefreshCw aria-hidden="true" className="size-5" />} onClick={retry}>
             Consultar de nuevo
@@ -202,7 +223,7 @@ export function ResultView() {
           icon={<Store aria-hidden="true" className="size-5" />}
           onClick={backToStore}
         >
-          Volver a la tienda
+          {confirmingLeave && pending ? 'Sí, volver igual' : 'Volver a la tienda'}
         </Button>
         {!pending && (
           <p className="text-center text-sm text-ink-soft">
@@ -211,6 +232,15 @@ export function ResultView() {
         )}
       </div>
     </section>
+  )
+}
+
+function LeaveWarning({ show }: { show: boolean }) {
+  if (!show) return null
+  return (
+    <p role="alert" className="rounded-xl bg-warn-soft px-3 py-2 text-sm font-medium text-warn">
+      Tu pago aún no está confirmado. Si vuelves ahora perderás la referencia y podrías pagar dos veces.
+    </p>
   )
 }
 

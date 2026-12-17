@@ -107,6 +107,24 @@ describe('Modal', () => {
     document.body.style.overflow = ''
   })
 
+  it('el foco vuelve al botón original tras dos modales consecutivos (el segundo se monta con el foco en body)', () => {
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+
+    const first = renderModal()
+    expect(trigger).not.toHaveFocus()
+    first.unmount()
+
+    trigger.blur()
+    expect(document.activeElement).toBe(document.body)
+
+    const second = renderModal()
+    second.unmount()
+    expect(trigger).toHaveFocus()
+    trigger.remove()
+  })
+
   it('usa la última versión de onClose sin reinstalar listeners', async () => {
     const first = jest.fn()
     const second = jest.fn()

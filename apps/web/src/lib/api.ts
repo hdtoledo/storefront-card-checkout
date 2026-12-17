@@ -1,6 +1,6 @@
 import type { ZodType } from 'zod'
 import { env } from '../env'
-import { withTimeout } from './http'
+import { PAYMENT_TIMEOUT_MS, REQUEST_TIMEOUT_MS, withTimeout } from './http'
 import {
   apiErrorBodySchema,
   productsSchema,
@@ -30,6 +30,7 @@ interface RequestOptions {
   body?: unknown
   headers?: Record<string, string>
   signal?: AbortSignal
+  timeoutMs?: number
 }
 
 /**
@@ -39,22 +40,26 @@ interface RequestOptions {
 export async function request<T>(
   path: string,
   schema: ZodType<T>,
-  { method = 'GET', body, headers, signal }: RequestOptions = {},
+  { method = 'GET', body, headers, signal, timeoutMs = REQUEST_TIMEOUT_MS }: RequestOptions = {},
 ): Promise<T> {
+  const timed = withTimeout(signal, timeoutMs)
   let response: Response
   try {
     response = await fetch(`${env.apiUrl}${path}`, {
       method,
       headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: withTimeout(signal),
+      signal: timed.signal,
     })
   } catch (error) {
+    timed.dispose()
     if (signal?.aborted) throw error
     throw new ApiError(0, 'NETWORK_ERROR')
   }
 
+  // El temporizador sigue activo mientras se lee el cuerpo: una respuesta que se cuelga también expira.
   const payload: unknown = await response.json().catch(() => null)
+  timed.dispose()
 
   if (!response.ok) {
     const parsed = apiErrorBodySchema.safeParse(payload)
@@ -106,6 +111,7 @@ export const api = {
       method: 'POST',
       body: { cardToken, installments },
       signal,
+      timeoutMs: PAYMENT_TIMEOUT_MS,
     }),
 
   getTransaction: (transactionId: string, signal?: AbortSignal): Promise<TransactionView> =>

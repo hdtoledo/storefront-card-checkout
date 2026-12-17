@@ -29,7 +29,8 @@ const configSchema = z.object({
 
 const LOCAL_DEFAULTS = {
   apiUrl: 'http://localhost:3001/api/v1',
-  paymentApiUrl: 'https://api-sandbox.co.uat.wompi.dev/v1',
+  // Marcador: la URL real de la pasarela siempre viene de `config.js`.
+  paymentApiUrl: 'https://sandbox.payment-provider.example/v1',
   paymentPublicKey: '',
 }
 

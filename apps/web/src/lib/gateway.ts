@@ -30,6 +30,7 @@ export async function tokenizeCard(card: CardInput, signal?: AbortSignal): Promi
   const expiry = parseExpiry(card.expiry)
   if (!expiry) throw new ApiError(422, 'CARD_INVALID')
 
+  const timed = withTimeout(signal)
   let response: Response
   try {
     response = await fetch(`${env.paymentApiUrl}/tokens/cards`, {
@@ -45,17 +46,26 @@ export async function tokenizeCard(card: CardInput, signal?: AbortSignal): Promi
         exp_year: expiry.year,
         card_holder: card.holder.trim(),
       }),
-      signal: withTimeout(signal),
+      signal: timed.signal,
     })
   } catch (error) {
+    timed.dispose()
     if (signal?.aborted) throw error
     throw new ApiError(0, 'GATEWAY_UNAVAILABLE')
   }
 
-  if (response.status === 422 || response.status === 400) throw new ApiError(422, 'CARD_INVALID')
-  if (!response.ok) throw new ApiError(502, 'GATEWAY_UNAVAILABLE')
+  if (response.status === 422 || response.status === 400) {
+    timed.dispose()
+    throw new ApiError(422, 'CARD_INVALID')
+  }
+  if (!response.ok) {
+    timed.dispose()
+    throw new ApiError(502, 'GATEWAY_UNAVAILABLE')
+  }
 
-  const parsed = tokenSchema.safeParse(await response.json().catch(() => null))
+  const body: unknown = await response.json().catch(() => null)
+  timed.dispose()
+  const parsed = tokenSchema.safeParse(body)
   if (!parsed.success) throw new ApiError(502, 'GATEWAY_UNAVAILABLE')
 
   return {

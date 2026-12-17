@@ -75,6 +75,34 @@ describe('tokenizeCard', () => {
     await expect(tokenizeCard(card, controller.signal)).rejects.toBe(original)
   })
 
+  describe('plazo y liberación del temporizador', () => {
+    afterEach(() => jest.useRealTimers())
+
+    it('la señal enviada se aborta a los 15 s', () => {
+      jest.useFakeTimers()
+      fetchMock.mockReturnValue(new Promise(() => undefined))
+      void tokenizeCard(card)
+      const sent = (fetchMock.mock.calls[0] as [string, RequestInit])[1].signal as AbortSignal
+      jest.advanceTimersByTime(14_999)
+      expect(sent.aborted).toBe(false)
+      jest.advanceTimersByTime(1)
+      expect(sent.aborted).toBe(true)
+    })
+
+    it.each([
+      ['éxito', () => fetchMock.mockResolvedValue(respond(201, { data: { id: 'tok' } }))],
+      ['422', () => fetchMock.mockResolvedValue(respond(422, {}))],
+      ['!ok', () => fetchMock.mockResolvedValue(respond(500, {}))],
+      ['fallo de red', () => fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))],
+    ])('llama a clearTimeout en %s', async (_name, arrange) => {
+      const spy = jest.spyOn(globalThis, 'clearTimeout')
+      arrange()
+      await tokenizeCard(card).catch(() => undefined)
+      expect(spy).toHaveBeenCalled()
+      spy.mockRestore()
+    })
+  })
+
   it('una respuesta ok con forma inválida es GATEWAY_UNAVAILABLE', async () => {
     fetchMock.mockResolvedValue(respond(200, { data: {} }))
     await expect(tokenizeCard(card)).rejects.toMatchObject({ code: 'GATEWAY_UNAVAILABLE' })

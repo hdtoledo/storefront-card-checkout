@@ -377,7 +377,8 @@ describe('submitPayment (casos de seguridad)', () => {
     const store = makeStore(summaryState())
     void store.dispatch(submitPayment())
     const second = await store.dispatch(submitPayment())
-    expect(second.meta.condition).toBe(true)
+    // `condition` solo existe en la rama rechazada por `condition`; el tipo de la fulfilled no lo declara.
+    expect((second.meta as { condition?: boolean }).condition).toBe(true)
     expect(mocked.createTransaction).toHaveBeenCalledTimes(1)
     expect(store.getState().checkout.payment).toEqual({ status: 'processing' })
   })
@@ -389,6 +390,29 @@ describe('submitPayment (casos de seguridad)', () => {
     await store.dispatch(submitPayment())
     expect(store.getState().checkout.step).toBe('result')
     expect(store.getState().checkout.transactionId).toBe('tx-1')
+  })
+
+  it('un error incierto tras crear la transacción NO muestra toast (la pantalla de resultado lo explica)', async () => {
+    mocked.createTransaction.mockResolvedValue(makeTransaction('PENDING'))
+    mocked.payTransaction.mockRejectedValue(new ApiError(0, 'NETWORK_ERROR'))
+    const store = makeStore(summaryState())
+    await store.dispatch(submitPayment())
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('un error definitivo tras crear la transacción SÍ muestra toast', async () => {
+    mocked.createTransaction.mockResolvedValue(makeTransaction('PENDING'))
+    mocked.payTransaction.mockRejectedValue(new ApiError(422, 'PAYMENT_DATA_REJECTED'))
+    const store = makeStore(summaryState())
+    await store.dispatch(submitPayment())
+    expect(toast.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('un error al crear la transacción SÍ muestra toast', async () => {
+    mocked.createTransaction.mockRejectedValue(new ApiError(502, 'PAYMENT_PROVIDER_UNAVAILABLE'))
+    const store = makeStore(summaryState())
+    await store.dispatch(submitPayment())
+    expect(toast.error).toHaveBeenCalledTimes(1)
   })
 
   it('un error definitivo con la transacción creada no cambia de paso', async () => {

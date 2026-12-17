@@ -134,8 +134,9 @@ export const submitPayment = createAsyncThunk<TransactionView, void, ThunkConfig
 
     const key = idempotencyKey ?? crypto.randomUUID()
     dispatch(idempotencyKeySet(key))
+    let created = false
     try {
-      const created = await api.createTransaction(
+      const transaction = await api.createTransaction(
         {
           productId: selection.productId,
           quantity: selection.quantity,
@@ -145,12 +146,15 @@ export const submitPayment = createAsyncThunk<TransactionView, void, ThunkConfig
         key,
         signal,
       )
-      dispatch(transactionCreated(created))
-      return await api.payTransaction(created.id, card.token, 1, signal)
+      created = true
+      dispatch(transactionCreated(transaction))
+      return await api.payTransaction(transaction.id, card.token, 1, signal)
     } catch (error) {
       if (isAbort(error)) return rejectWithValue('ABORTED')
       const code = codeOf(error)
-      notifyError(code)
+      // Con la transacción ya creada, un error incierto lleva a "Confirmando tu pago…": un toast de
+      // error de red ahí contradiría a la pantalla.
+      if (!(created && !DEFINITIVE_ERRORS.has(code))) notifyError(code)
       return rejectWithValue(code)
     }
   },

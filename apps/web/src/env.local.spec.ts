@@ -1,3 +1,5 @@
+export {} // módulo propio: evita que sus declaraciones choquen con las de env.spec.ts
+
 type EnvModule = typeof import('./env')
 
 const originalConfig = window.__APP_CONFIG__

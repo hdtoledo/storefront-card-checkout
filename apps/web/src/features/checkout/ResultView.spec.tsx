@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { api, ApiError } from '../../lib/api'
 import type { TransactionStatus } from '../../lib/schemas'
@@ -108,20 +108,134 @@ describe('ResultView', () => {
     expect(getTransaction).toHaveBeenCalledTimes(21)
 
     await advance(2000 * 25)
+    // Sin transacción el pago no está confirmado: salir pide confirmación (dos clics).
     await user.click(screen.getByRole('button', { name: 'Volver a la tienda' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/Tu pago aún no está confirmado/)
+    expect(store.getState().checkout.step).toBe('result')
+    await user.click(screen.getByRole('button', { name: 'Sí, volver igual' }))
     expect(store.getState().checkout.step).toBe('catalog')
   })
 
-  it('cancela la consulta anterior en cada tick y al desmontar', async () => {
+  it('una consulta lenta no se aborta por el siguiente tick (no hay dos consultas simultáneas) y al desmontar se cancela', async () => {
+    getTransaction.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(makeTransaction('PENDING')), 5000)),
+    )
     getTransaction.mockReturnValue(new Promise(() => undefined))
     const { unmount } = renderWithStore(<ResultView />, resultState('PENDING'))
+    expect(getTransaction).toHaveBeenCalledTimes(1)
+    const first = getTransaction.mock.calls[0]?.[1] as AbortSignal
+
     await advance(2000)
-    const signals = getTransaction.mock.calls.map((call) => call[1] as AbortSignal)
-    expect(signals).toHaveLength(2)
-    expect(signals[0]?.aborted).toBe(true)
-    expect(signals[1]?.aborted).toBe(false)
+    await advance(2000)
+    expect(getTransaction).toHaveBeenCalledTimes(1)
+    expect(first.aborted).toBe(false)
+
+    await advance(1000) // la lenta termina a los 5 s; el siguiente tick sale 2 s después
+    expect(getTransaction).toHaveBeenCalledTimes(1)
+    expect(first.aborted).toBe(false)
+    await advance(2000)
+    expect(getTransaction).toHaveBeenCalledTimes(2)
+
+    const second = getTransaction.mock.calls[1]?.[1] as AbortSignal
+    expect(second.aborted).toBe(false)
     unmount()
-    expect(signals[1]?.aborted).toBe(true)
+    expect(second.aborted).toBe(true)
+  })
+
+  it('al desmontar con una consulta en vuelo la cancela y no programa más', async () => {
+    getTransaction.mockReturnValue(new Promise(() => undefined))
+    const { unmount } = renderWithStore(<ResultView />, resultState('PENDING'))
+    const signal = getTransaction.mock.calls[0]?.[1] as AbortSignal
+    unmount()
+    expect(signal.aborted).toBe(true)
+    await advance(10_000)
+    expect(getTransaction).toHaveBeenCalledTimes(1)
+  })
+
+  it('al desmontar entre dos consultas cancela el temporizador pendiente', async () => {
+    getTransaction.mockResolvedValue(makeTransaction('PENDING'))
+    const { unmount } = renderWithStore(<ResultView />, resultState('PENDING'))
+    await advance(0)
+    unmount()
+    await advance(10_000)
+    expect(getTransaction).toHaveBeenCalledTimes(1)
+  })
+
+  describe('salida con el pago sin confirmar', () => {
+    it('en PENDING el primer clic pide confirmación y el segundo reinicia el flujo', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime })
+      getTransaction.mockResolvedValue(makeTransaction('PENDING'))
+      const { store } = renderWithStore(<ResultView />, resultState('PENDING'))
+
+      await user.click(screen.getByRole('button', { name: 'Volver a la tienda' }))
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Tu pago aún no está confirmado. Si vuelves ahora perderás la referencia y podrías pagar dos veces.',
+      )
+      expect(screen.queryByRole('button', { name: 'Volver a la tienda' })).not.toBeInTheDocument()
+      expect(store.getState().checkout.step).toBe('result')
+
+      await user.click(screen.getByRole('button', { name: 'Sí, volver igual' }))
+      expect(store.getState().checkout.step).toBe('catalog')
+    })
+
+    it('en el panel de fallo de consulta también pide confirmación (dos clics)', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime })
+      getTransaction.mockRejectedValue(new ApiError(0, 'NETWORK_ERROR'))
+      const { store } = renderWithStore(<ResultView />, resultState(null))
+      await advance(2000 * 25)
+      expect(screen.getByRole('heading', { name: 'No pudimos consultar tu pago' })).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Volver a la tienda' }))
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      expect(store.getState().checkout.step).toBe('result')
+      await user.click(screen.getByRole('button', { name: 'Sí, volver igual' }))
+      expect(store.getState().checkout.step).toBe('catalog')
+    })
+
+    it('con un estado definitivo vuelve directo al primer clic', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime })
+      const { store } = renderWithStore(<ResultView />, resultState('APPROVED'))
+      await user.click(screen.getByRole('button', { name: 'Volver a la tienda' }))
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(store.getState().checkout.step).toBe('catalog')
+    })
+  })
+
+  describe('cuenta atrás con pausa', () => {
+    const section = () => screen.getByRole('heading').closest('section') as HTMLElement
+
+    it('el foco inicial en el título no pausa el contador', async () => {
+      renderWithStore(<ResultView />, resultState('DECLINED'))
+      expect(screen.getByRole('heading', { name: 'Pago rechazado' })).toHaveFocus()
+      await advance(3000)
+      expect(screen.getByText(/Volvemos a la tienda en 9 s/)).toBeInTheDocument()
+    })
+
+    it('se pausa con el ratón encima y se reanuda al salir', async () => {
+      renderWithStore(<ResultView />, resultState('DECLINED'))
+      await advance(2000)
+      fireEvent.mouseEnter(section())
+      await advance(5000)
+      expect(screen.getByText(/Volvemos a la tienda en 10 s/)).toBeInTheDocument()
+      fireEvent.mouseLeave(section())
+      await advance(3000)
+      expect(screen.getByText(/Volvemos a la tienda en 7 s/)).toBeInTheDocument()
+    })
+
+    it('se pausa mientras un control tiene el foco y se reanuda al perderlo', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime })
+      const { store } = renderWithStore(<ResultView />, resultState('DECLINED'))
+      await user.tab()
+      const button = screen.getByRole('button', { name: 'Volver a la tienda' })
+      expect(button).toHaveFocus()
+      await advance(20_000)
+      expect(screen.getByText(/Volvemos a la tienda en 12 s/)).toBeInTheDocument()
+      expect(store.getState().checkout.step).toBe('result')
+
+      act(() => button.blur())
+      await advance(4000)
+      expect(screen.getByText(/Volvemos a la tienda en 8 s/)).toBeInTheDocument()
+    })
   })
 
   it('deja de sondear cuando el estado cambia y arranca la cuenta regresiva', async () => {
@@ -158,6 +272,8 @@ describe('ResultView', () => {
     getTransaction.mockResolvedValue(makeTransaction('PENDING'))
     const { store } = renderWithStore(<ResultView />, resultState('PENDING'))
     await user.click(screen.getByRole('button', { name: 'Volver a la tienda' }))
+    expect(store.getState().checkout.step).toBe('result')
+    await user.click(screen.getByRole('button', { name: 'Sí, volver igual' }))
     expect(store.getState().checkout.step).toBe('catalog')
     expect(store.getState().checkout.transaction).toBeNull()
   })
